@@ -2,24 +2,31 @@
 
 python -m experiments.pdf_page_structure.fill --pool pool.json --pdf-dir DIR --out fill.json
 
-For comparing pages with each other (say, within one structure class). It rejects nothing and sets no pass mark.
-Nothing is rendered and no model or recognizer is involved. The output is numbers only.
+One measure for two uses: ranking pages of one class (page_fill with no area), and holding a made page to its
+template's declared margins (page_fill with `area`). The code here sets no pass mark. Nothing is rendered and no model
+or recognizer is involved. The output is numbers only.
 
-The text box is the page less a fixed share on each side: it never comes from where the content happens to reach.
-What fills it: pieces of text holding a letter or a digit; a ruled table's cell that holds such text and is no taller
-than a few lines; and a blank rule with a label beside it. Page frames, other rules, shading, empty boxes and empty
-cells fill nothing, and neither does a run of underscores or dots with no letter or digit.
+The text area is the one the caller declares or, with none, the page's visible box inset by the same share of its width
+and height on every side: never the content's own extent. Content is clipped to it:
+- the boxes of text lines that hold a letter or a digit;
+- a ruled table's cell, or a stroked box, that holds such text and is no taller than a few lines. It counts at its full
+  width only if it is no wider than FIELD_SHARE of the text area; a wider one counts only through its text and blanks;
+- a blank rule with a label beside it, over its own length.
+Nothing else fills: no frames, other rules, shading, empty boxes or empty cells, and no bare underscores or dots.
 
-- vertical: the share of the box's height that content covers. A gap between content no taller than LINE_GAP body sizes
-  counts as covered; a taller gap counts as empty, all of it.
-- horizontal: over the covered height, the mean share of the box's width that the content's x spans cover.
-- combined: vertical x horizontal, the share of the box under content bands.
+Gaps are bridged only between two pieces of content, never between content and the edge of the text area.
+- V: the height covered by content's vertical spans, after bridging gaps up to LINE_GAP body sizes, over the area's.
+- H: over the heights V covers, the share of the area's width under content at each height, after bridging gaps there
+  up to the smaller of ACROSS_GAP body sizes and ACROSS_SHARE of the width; a height covered only by a vertical bridge
+  takes the lower of its two neighbours; averaged by height.
+- F = V x H.
 """
 from __future__ import annotations
 
 import argparse
 import hashlib
 import json
+import math
 from pathlib import Path
 
 import pypdfium2 as pdfium
@@ -28,14 +35,16 @@ from experiments.pdf_line_pairs import extract
 
 from . import structure
 
-SCHEMA = "pdf_page_structure.fill.v1"
+SCHEMA = "pdf_page_structure.fill.v2"
 # fixed on made-up pages
 CONSTANTS = {
-    "margin_x": .10, "margin_y": .08,     # the text box: this share of the page is left out on each side
-    "line_up": .75, "line_down": .25,     # a line of text covers this much of its type size above and below its baseline
-    "line_gap": .80,                      # LINE_GAP: gaps up to this many body sizes are ordinary line gaps
-    "cell_lines": 4.0,                    # a taller cell than this many body sizes x 1.2 counts only for its text
-    "row_pt": .5,                         # measuring step
+    "inset": .08,           # with no declared area: this share of the visible box's width and height off every side
+    "line_up": .75, "line_down": .25,     # a text line's box above and below its baseline, in its type size
+    "line_gap": .80,        # LINE_GAP, in body sizes (vertical bridge)
+    "across_gap": 3.0,      # ACROSS_GAP, in body sizes (word gaps and column gutters)
+    "across_share": .10,    # ACROSS_SHARE of the text area's width: the horizontal bridge is never more than this
+    "cell_lines": 4.0,      # a taller cell or box than this many body sizes x 1.2 counts only through its text
+    "field_share": .35,     # FIELD_SHARE: a wider cell or box counts only through its text and blanks
 }
 
 
@@ -73,44 +82,67 @@ def filled_cells(across, down, tables, used, pieces, body):
             yield max(left), max(below), min(right), min(above)
 
 
-def _union(spans):
-    total, end = 0.0, None
-    for a, b in sorted(spans):
-        if end is None or a > end:
-            total, end = total + b - a, b
-        elif b > end:
-            total, end = total + b - end, b
-    return total
-
-
-def measure_boxes(items, box, gap) -> dict:
-    """items and box are (left, bottom, right, top); gap is in points."""
-    step = CONSTANTS["row_pt"]
-    left, bottom, right, top = box
-    count = max(1, round((top - bottom) / step))
-    height = (top - bottom) / count
-    rows = [[] for _ in range(count)]
-    for x0, y0, x1, y1 in items:
-        x0, x1 = max(x0, left), min(x1, right)
-        if x1 <= x0:
+def filled_boxes(boxes, tables, pieces, body):
+    """Stroked boxes outside tables that hold text, if no taller than a few lines."""
+    limit = CONSTANTS["cell_lines"] * 1.2 * body
+    for box in boxes:
+        x0, y0, x1, y1 = box
+        if y1 - y0 > limit or any(t[0] - 1 <= (x0 + x1) / 2 <= t[2] + 1 and t[1] - 1 <= (y0 + y1) / 2 <= t[3] + 1
+                                  for t in tables):
             continue
-        for i in range(max(0, int((y0 - bottom) / height)), min(count, int((y1 - bottom) / height) + 1)):
-            if y0 <= bottom + (i + .5) * height <= y1:
-                rows[i].append((x0, x1))
-    covered = [i for i, spans in enumerate(rows) if spans]
-    for a, b in zip(covered, covered[1:]):
-        if b - a > 1 and (b - a - 1) * height <= gap + 1e-9:
-            between = rows[a] + rows[b]
-            for i in range(a + 1, b):
-                rows[i] = between
-    filled = [spans for spans in rows if spans]
-    vertical = len(filled) / count
-    horizontal = sum(map(_union, filled)) / (len(filled) * (right - left)) if filled else 0.0
-    return {"vertical": round(vertical, 3), "horizontal": round(horizontal, 3),
-            "combined": round(vertical * horizontal, 3)}
+        if any(p.letters and structure.inside(p, [box]) and p.box[0] >= x0 - 2 and p.box[2] <= x1 + 2 for p in pieces):
+            yield box
 
 
-def page_fill(page) -> dict:
+def _width(spans, bridge):
+    """The length of the union of x spans, with gaps between them up to `bridge` filled."""
+    total, start, end = 0.0, None, None
+    for a, b in sorted(spans):
+        if end is None or a > end + bridge:
+            total += 0.0 if end is None else end - start
+            start, end = a, b
+        else:
+            end = max(end, b)
+    return total + (0.0 if end is None else end - start)
+
+
+def _down(value):
+    """Six decimals, never rounded up: a figure must not be lifted into a higher band."""
+    return math.floor(value * 1e6 + 1e-6) / 1e6
+
+
+def measure_boxes(items, area, line_gap, across_gap) -> dict:
+    """items and area are (left, bottom, right, top); the gaps are in points. Exact: no sampling grid."""
+    left, bottom, right, top = area
+    across = min(across_gap, CONSTANTS["across_share"] * (right - left))
+    clipped = [(max(a, left), max(b, bottom), min(c, right), min(d, top)) for a, b, c, d in items]
+    clipped = [i for i in clipped if i[2] > i[0] and i[3] > i[1]]
+    edges = sorted({y for i in clipped for y in (i[1], i[3])})
+    slabs = []                                      # (low, high, share of the width) for every covered slab
+    for low, high in zip(edges, edges[1:]):
+        middle = (low + high) / 2
+        spans = [(i[0], i[2]) for i in clipped if i[1] <= middle <= i[3]]
+        if spans and high - low > 1e-9:
+            slabs.append((low, high, _width(spans, across) / (right - left)))
+    bridges = [(a[1], b[0], min(a[2], b[2])) for a, b in zip(slabs, slabs[1:])
+               if 1e-9 < b[0] - a[1] <= line_gap + 1e-9]
+    covered = sum(high - low for low, high, _ in slabs + bridges)
+    vertical = covered / (top - bottom)
+    horizontal = sum((high - low) * share for low, high, share in slabs + bridges) / covered if covered else 0.0
+    return {"V": _down(vertical), "H": _down(horizontal), "F": _down(vertical * horizontal)}
+
+
+def text_area(page):
+    """The visible box inset on every side."""
+    media, crop = page.get_mediabox(), page.get_cropbox()
+    left, bottom = max(media[0], crop[0]), max(media[1], crop[1])
+    right, top = min(media[2], crop[2]), min(media[3], crop[3])
+    dx, dy = CONSTANTS["inset"] * (right - left), CONSTANTS["inset"] * (top - bottom)
+    return left + dx, bottom + dy, right - dx, top - dy
+
+
+def page_fill(page, area=None) -> dict:
+    """V, H and F of one page over `area` (left, bottom, right, top in points), or over text_area(page)."""
     refusal = extract.page_refusal(page)
     if refusal:
         return {"unreadable": refusal}
@@ -124,16 +156,16 @@ def page_fill(page) -> dict:
         if running >= half:
             body = em
             break
-    across, down, _ = structure.drawing(page)
+    across, down, boxes = structure.drawing(page)
     tables, used = structure.ruled_tables(across, down, pieces)
+    area = tuple(area) if area else text_area(page)
     items = [(p.box[0], p.base - CONSTANTS["line_down"] * p.em, p.box[2], p.base + CONSTANTS["line_up"] * p.em)
              for p in pieces if p.letters]
-    items += filled_cells(across, down, tables, used, pieces, body)
+    widest = CONSTANTS["field_share"] * (area[2] - area[0])
+    fields = list(filled_cells(across, down, tables, used, pieces, body)) + list(filled_boxes(boxes, tables, pieces, body))
+    items += [f for f in fields if f[2] - f[0] <= widest]
     items += labelled_blanks(across, used, tables, pieces)
-    width, high = page.get_size()
-    box = (CONSTANTS["margin_x"] * width, CONSTANTS["margin_y"] * high,
-           (1 - CONSTANTS["margin_x"]) * width, (1 - CONSTANTS["margin_y"]) * high)
-    return measure_boxes(items, box, CONSTANTS["line_gap"] * body)
+    return measure_boxes(items, area, CONSTANTS["line_gap"] * body, CONSTANTS["across_gap"] * body)
 
 
 def measure(pool_path, pdf_dir) -> dict:

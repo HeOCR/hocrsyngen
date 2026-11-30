@@ -1,4 +1,4 @@
-"""Two-way page fill on made-up pages (invented sentences only): what fills the text box and what must not."""
+"""Two-way page fill on made-up pages (invented sentences only): what fills the text area and what must not."""
 import hashlib
 import io
 import json
@@ -13,18 +13,20 @@ from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import canvas
 
-from experiments.pdf_page_structure import fill
+from experiments.pdf_line_pairs.order import display
+from experiments.pdf_page_structure import fill, page_tags, structure
 from tests.test_pdf_line_pairs import FACE, SENTENCES
 from tests.test_pdf_page_structure import H, W, WORDS, say
 
-LEFT, RIGHT = .10 * W, .90 * W
+LEFT, RIGHT = .08 * W, .92 * W
 BOTTOM, TOP = .08 * H, .92 * H
+WIDE = RIGHT - LEFT
 
 
-def _bytes(draw):
+def _bytes(draw, crop=None):
     pdfmetrics.registerFont(TTFont("S", str(FACE)))
     data = io.BytesIO()
-    page = canvas.Canvas(data, pagesize=(W, H))
+    page = canvas.Canvas(data, pagesize=(W, H), **({"cropBox": crop} if crop else {}))
     page.setFont("S", 11)
     draw(page)
     page.showPage()
@@ -32,13 +34,12 @@ def _bytes(draw):
     return data.getvalue()
 
 
-def _page(draw):
-    return fill.page_fill(pdfium.PdfDocument(_bytes(draw))[0])
+def _page(draw, area=None, crop=None):
+    return fill.page_fill(pdfium.PdfDocument(_bytes(draw, crop))[0], area)
 
 
 def _line(page, right, left, y, size=11):
     """A line of text filling left..right."""
-    from experiments.pdf_line_pairs.order import display
     text = display(" ".join(SENTENCES[:4]))
     page.setFont("S", size)
     while pdfmetrics.stringWidth(text, "S", size) > right - left:
@@ -53,27 +54,90 @@ def _block(page, right=RIGHT, left=LEFT, top=TOP - 9, bottom=BOTTOM + 3, step=15
         y -= step
 
 
-def test_a_full_page_of_ordinary_prose_is_nearly_full_both_ways():
+def _passes(got):
+    """The made-page line the amendment states; the measure itself sets none."""
+    return got["V"] >= .80 and got["H"] >= .80
+
+
+def test_a_full_page_and_a_full_two_column_page_pass():
     got = _page(_block)
-    assert got["vertical"] > .95 and got["horizontal"] > .95 and got["combined"] > .9, got
+    assert _passes(got) and got["V"] > .95 and got["H"] > .95 and abs(got["F"] - got["V"] * got["H"]) < 1e-5, got
+    two = _page(lambda p: (_block(p, left=W / 2 + 9), _block(p, right=W / 2 - 9)))
+    assert _passes(two) and two["H"] > .95, two                       # an ordinary gutter is bridged
 
 
-def test_a_half_empty_page_is_half_full():
+def test_a_half_empty_or_spread_out_page_fails():
     got = _page(lambda p: _block(p, bottom=(TOP + BOTTOM) / 2))
-    assert .45 < got["vertical"] < .55 and got["horizontal"] > .95, got
-
-
-def test_wide_line_spacing_does_not_fill_a_short_page():
+    assert not _passes(got) and .45 < got["V"] < .55 and got["H"] > .95, got
     got = _page(lambda p: _block(p, step=44))
-    assert got["vertical"] < .35, got
-    assert _page(lambda p: _block(p, step=19))["vertical"] > .9               # ordinary spacing still counts
+    assert not _passes(got) and got["V"] < .35, got
+    assert _page(lambda p: _block(p, step=19))["V"] > .9              # ordinary spacing still counts
 
 
-def test_one_full_column_and_one_empty_is_half_full_across():
-    got = _page(lambda p: _block(p, left=W / 2 + 6))
-    assert got["vertical"] > .95 and .4 < got["horizontal"] < .5 and got["combined"] < .5, got
-    two = _page(lambda p: (_block(p, left=W / 2 + 6), _block(p, right=W / 2 - 6)))
-    assert two["horizontal"] > .9, two
+def test_one_column_beside_an_empty_one_a_narrow_column_and_two_far_edges_fail():
+    one = _page(lambda p: _block(p, left=W / 2 + 6))
+    assert not _passes(one) and one["V"] > .95 and .4 < one["H"] < .5, one
+    centred = _page(lambda p: _block(p, left=W / 2 - 70, right=W / 2 + 70))
+    assert not _passes(centred) and centred["H"] < .45, centred
+    edges = _page(lambda p: (_block(p, right=LEFT + 90, left=LEFT), _block(p, left=RIGHT - 90)))
+    assert not _passes(edges) and edges["H"] < .62, edges             # the empty middle is too wide to bridge
+
+
+def test_no_gap_is_bridged_to_the_edge_of_the_area():
+    got = _page(lambda p: _block(p, top=TOP - 60, bottom=BOTTOM + 60, left=LEFT + 20, right=RIGHT - 20))
+    assert got["V"] < .85 and got["H"] < .9, got
+
+
+def test_a_full_width_one_column_table_with_a_word_in_each_wide_cell_fails():
+    def draw(p):
+        ys = [TOP - 30 * i for i in range(int((TOP - BOTTOM) // 30) + 1)]
+        for y in ys:
+            p.line(LEFT, y, RIGHT, y)
+        for x in (LEFT, RIGHT):
+            p.line(x, ys[-1], x, ys[0])
+        p.line(LEFT + 3, ys[-1], LEFT + 3, ys[0])                     # a third rule, so that it is a grid
+        for y in ys[1:]:
+            say(p, RIGHT - 4, y + 11, WORDS[int(y) % len(WORDS)])
+    got = _page(draw)
+    assert not _passes(got) and got["H"] < .2, got
+
+
+def _table(p, high, columns=4):
+    xs = [LEFT + WIDE * i / columns for i in range(columns + 1)]
+    ys = [TOP - high * i for i in range(int((TOP - BOTTOM) // high) + 1)]
+    for y in ys:
+        p.line(xs[0], y, xs[-1], y)
+    for x in xs:
+        p.line(x, ys[-1], x, ys[0])
+    for y in ys[1:]:
+        for x in xs[1:]:
+            say(p, x - 4, y + high / 2 - 4, WORDS[int(x + y) % len(WORDS)])
+
+
+def test_narrow_cells_with_text_count_in_full_and_tall_cells_only_through_their_text():
+    short = _page(lambda p: _table(p, 30))                            # each cell a quarter of the width
+    assert short["V"] > .9 and short["H"] > .95, short
+    tall = _page(lambda p: _table(p, 120))
+    assert tall["V"] < .25, tall
+    wide = _page(lambda p: _table(p, 30, columns=2))                  # each cell half the width: text only
+    assert wide["H"] < .4, wide
+
+
+def test_labelled_blanks_count_over_their_length_and_boxed_fields_like_cells():
+    def blanks(p):
+        for i in range(24):
+            y = TOP - 20 - 18 * i
+            say(p, RIGHT, y, "שם")
+            p.line(LEFT, y - 2, RIGHT - 24, y - 2)
+    got = _page(blanks)
+    assert got["H"] > .95, got
+
+    def boxed(p):
+        for i in range(10):
+            p.rect(RIGHT - 100, TOP - 30 * (i + 1), 100, 24)          # under 35% of the width, with a word inside
+            say(p, RIGHT - 6, TOP - 30 * (i + 1) + 8, WORDS[i])
+    got = _page(boxed)
+    assert abs(got["H"] - 100 / WIDE) < .02, got
 
 
 def test_frames_long_rules_shading_empty_boxes_and_cells_fill_nothing():
@@ -84,54 +148,59 @@ def test_frames_long_rules_shading_empty_boxes_and_cells_fill_nothing():
         p.rect(20, 20, W - 40, H - 40)
         p.line(60, 40, 60, 480)
         for y in range(60, 460, 40):
-            p.line(LEFT, y, RIGHT, y)                            # long rules with nothing beside them
+            p.line(LEFT, y, RIGHT, y)
         p.setFillColorRGB(.8, .8, .8)
         p.rect(LEFT, 60, RIGHT - LEFT, 200, fill=1, stroke=0)
         p.setFillColorRGB(0, 0, 0)
         for r in range(4):
             for c in range(3):
-                p.rect(LEFT + 100 * c, 280 + 40 * r, 100, 40)   # an empty grid
-        say(p, RIGHT, 45, "______ ______ ______")
+                p.rect(LEFT + 100 * c, 280 + 40 * r, 100, 40)
+        say(p, RIGHT, 70, "______ ______ ______")
     assert _page(draw) == base
 
 
-def test_cells_with_text_and_labelled_blanks_count_but_tall_cells_only_for_their_text():
-    def table(p, high):
-        xs = [LEFT, LEFT + 110, LEFT + 220, RIGHT]
-        ys = [TOP - high * i for i in range(int((TOP - BOTTOM) // high) + 1)]
-        for y in ys:
-            p.line(xs[0], y, xs[-1], y)
-        for x in xs:
-            p.line(x, ys[-1], x, ys[0])
-        for y in ys[1:]:
-            for x in xs[1:]:
-                say(p, x - 4, y + high / 2 - 4, WORDS[int(x + y) % len(WORDS)])
-    short, tall = _page(lambda p: table(p, 30)), _page(lambda p: table(p, 120))
-    assert short["vertical"] > .9 and short["horizontal"] > .95, short
-    assert tall["vertical"] < .25, tall
-
-    def blanks(p):
-        for i in range(10):
-            y = TOP - 20 - 18 * i
-            say(p, RIGHT, y, "שם")
-            p.line(LEFT, y - 2, RIGHT - 24, y - 2)
-    got = _page(blanks)
-    assert got["horizontal"] > .95, got
-
-
-def test_text_outside_the_box_does_not_count():
+def test_the_area_is_the_visible_box_inset_or_the_declared_one_never_the_content():
     got = _page(lambda p: (_block(p, bottom=(TOP + BOTTOM) / 2), say(p, W / 2, 20, SENTENCES[0])))
-    assert .45 < got["vertical"] < .55, got
+    assert .45 < got["V"] < .55, got                                   # text outside the area doesn't count
+    half = lambda p: _block(p, bottom=(TOP + BOTTOM) / 2)
+    assert _page(half, area=(LEFT, (TOP + BOTTOM) / 2, RIGHT, TOP))["V"] > .95
+    cropped = (0, H / 2, W, H)
+    assert fill.text_area(pdfium.PdfDocument(_bytes(half, cropped))[0]) == pytest.approx(
+        (.08 * W, H / 2 + .04 * H, .92 * W, H - .04 * H), abs=.01)
 
 
-def test_a_pool_run_gives_numbers_only(tmp_path):
+def test_the_figures_are_exact_on_boxes_and_never_rounded_up():
+    area = (0, 0, 100, 100)
+    got = fill.measure_boxes([(0, 60, 40, 70), (50, 60, 100, 70), (0, 45, 30, 55)], area, 5, 12)
+    # two rows of 10, a bridge of 5 between them at the lower width (.3); the gap of 10 across is bridged to 100
+    assert got == {"V": .25, "H": pytest.approx((10 * 1.0 + 10 * .3 + 5 * .3) / 25), "F": pytest.approx(.145)}
+    assert fill.measure_boxes([(0, 0, 100, 69.99999)], area, 0, 0)["F"] < .7
+    assert fill.measure_boxes([], area, 5, 5) == {"V": 0.0, "H": 0.0, "F": 0.0}
+    assert fill.measure_boxes([(0, 0, 40, 100), (55, 0, 100, 100)], area, 0, 40)["H"] == pytest.approx(.85)   # 10% cap
+
+
+def test_a_pool_run_gives_numbers_only_and_the_tag_list_carries_f(tmp_path):
     (tmp_path / "a.pdf").write_bytes(_bytes(_block))
     sha = hashlib.sha256((tmp_path / "a.pdf").read_bytes()).hexdigest()
     pool = tmp_path / "pool.json"
     pool.write_text(json.dumps({"receipt": "made-up", "documents": [
         {"source_id": "a", "file": "a.pdf", "sha256": sha, "pages": [1]}]}))
-    fill.main(["--pool", str(pool), "--pdf-dir", str(tmp_path), "--out", str(tmp_path / "fill.json")])
+    args = ["--pool", str(pool), "--pdf-dir", str(tmp_path)]
+    fill.main(args + ["--out", str(tmp_path / "fill.json")])
+    structure.main(args + ["--out", str(tmp_path / "structure.json")])
     got = json.loads((tmp_path / "fill.json").read_text())
-    assert got["errors"] == [] and set(got["pages"][0]) == {"sha256", "page", "vertical", "horizontal", "combined"}
+    assert got["errors"] == [] and set(got["pages"][0]) == {"sha256", "page", "V", "H", "F"}
     assert not any("֐" <= ch <= "׿" for ch in json.dumps(got, ensure_ascii=False))
     assert "pdf_page_structure/fill.py" in got["code"] and got["constants"] == fill.CONSTANTS
+    (tmp_path / "frame.json").write_text(json.dumps({"documents": [{"sha256": sha, "pages": [1]}]}))
+    page_tags.main(["--structure", str(tmp_path / "structure.json"), "--fill", str(tmp_path / "fill.json"),
+                    "--frame", str(tmp_path / "frame.json"), "--out", str(tmp_path / "tags.json")])
+    tags = json.loads((tmp_path / "tags.json").read_text())
+    assert tags["pages"] == [{"sha256": sha, "page": 1, "tags": [], "F": got["pages"][0]["F"]}]
+    assert tags["fill_sha256"] == got["code"]["pdf_page_structure/fill.py"]
+    classes = json.loads((tmp_path / "structure.json").read_text())
+    frame = {"documents": [{"sha256": sha, "pages": [1]}]}
+    for bad in ({**got, "pages": []}, {**got, "pages": [{"sha256": sha, "page": 1, "unreadable": "no_text"}]},
+                {**got, "code": {**got["code"], "pdf_page_structure/structure.py": "0" * 64}}):
+        with pytest.raises(ValueError):
+            page_tags.page_tags(classes, bad, frame)
