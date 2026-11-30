@@ -1,0 +1,120 @@
+"""Does each drawn glyph look like the character the text layer says it is?
+
+For every (font, character) pair a document uses, the drawn ink is compared with that character and every other in a
+set of open reference faces: the shape, and where it sits against the baseline and the type size. It is a check of
+the document's character map, not a reading of its lines: it never looks at a line's meaning and its verdict is per
+pair. Only letters and digits are compared; punctuation is counted as untested.
+"""
+from __future__ import annotations
+
+from collections import defaultdict
+from functools import lru_cache
+from pathlib import Path
+
+import numpy as np
+from PIL import Image, ImageDraw, ImageFont
+
+HEBREW = "אבגדהוזחטיךכלםמןנסעףפץצקרשת"
+DIGITS = "0123456789"
+LATIN = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+ALPHABET = HEBREW + DIGITS + LATIN
+SIDE, EM_PX, SAMPLES = 32, 96, 12
+# printed text faces only: a handwriting or display face among the references would let almost any shape pass
+REFERENCE_FACES = ("Alef", "Arimo", "Assistant", "BonaNova", "Cardo", "Cousine", "DavidLibre", "FrankRuhlLibre",
+                   "Heebo", "IBMPlexSansHebrew", "MiriamLibre", "NotoSansHebrew", "NotoSerifHebrew", "Rubik", "Tinos")
+# a pair fails when another character explains its ink better by more than MARGIN, or nothing like the claimed
+# character looks like it (below FLOOR). Set on made-up pages; fixed before any real batch.
+MARGIN, FLOOR = 0.10, 0.45
+SURE_USES = 3       # a failing pair used this often rejects the document; a rarer one only drops its lines
+
+
+def _normalise(mask: np.ndarray) -> np.ndarray:
+    h, w = mask.shape
+    scale = (SIDE - 4) / max(h, w)
+    size = (max(1, round(w * scale)), max(1, round(h * scale)))
+    small = Image.fromarray((mask * 255).astype(np.uint8)).resize(size, Image.Resampling.BILINEAR)
+    canvas = Image.new("L", (SIDE, SIDE))
+    canvas.paste(small, ((SIDE - size[0]) // 2, (SIDE - size[1]) // 2))
+    v = np.asarray(canvas, np.float32)
+    v = v + np.roll(v, 1, 0) + np.roll(v, -1, 0) + np.roll(v, 1, 1) + np.roll(v, -1, 1)
+    v -= v.mean()
+    return (v / (np.linalg.norm(v) or 1.0)).ravel()
+
+
+def shape(mask: np.ndarray, top: float, baseline: float, em: float):
+    """(normalised ink, rise above the baseline, drop below it, width) with sizes in ems; None for no ink."""
+    ys, xs = np.nonzero(mask)
+    if len(ys) < 4:
+        return None
+    cut = mask[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
+    return (_normalise(cut), (baseline - (top + ys.min())) / em, ((top + ys.max() + 1) - baseline) / em,
+            cut.shape[1] / em)
+
+
+class References:
+    def __init__(self, font_paths):
+        self.table = {}                      # character -> (ink matrix, rise, drop, width) over the faces
+        rows = defaultdict(list)
+        for path in sorted(map(Path, font_paths)):
+            font = ImageFont.truetype(str(path), EM_PX, layout_engine=ImageFont.Layout.BASIC)
+            missing = self._draw(font, "\U000f0000")
+            for char in ALPHABET:
+                drawn = self._draw(font, char)
+                if drawn is None or (missing is not None and drawn[0].shape == missing[0].shape
+                                     and np.array_equal(drawn[0], missing[0])):
+                    continue
+                found = shape(drawn[0], drawn[1], 0.0, EM_PX)
+                if found:
+                    rows[char].append(found)
+        for char, found in rows.items():
+            self.table[char] = (np.stack([f[0] for f in found]), np.array([f[1] for f in found]),
+                                np.array([f[2] for f in found]), np.array([f[3] for f in found]))
+        if not set(HEBREW + DIGITS) <= set(self.table):
+            raise ValueError("The reference faces must cover the Hebrew letters and the digits")
+
+    @staticmethod
+    def _draw(font, char):
+        """(ink mask, its top relative to the baseline in pixels)."""
+        left, top, right, bottom = font.getbbox(char, anchor="ls")
+        if right <= left or bottom <= top:
+            return None
+        image = Image.new("L", (int(right - left) + 2, int(bottom - top) + 2))
+        ImageDraw.Draw(image).text((1 - left, 1 - top), char, font=font, fill=255, anchor="ls")
+        return np.asarray(image) > 110, top - 1
+
+    def scores(self, found) -> dict[str, float]:
+        ink, rise, drop, width = found
+        out = {}
+        for char, (inks, rises, drops, widths) in self.table.items():
+            s = inks @ ink - .8 * np.abs(rises - rise) - .8 * np.abs(drops - drop) - .3 * np.abs(widths - width)
+            out[char] = float(s.max())
+        return out
+
+
+@lru_cache(maxsize=4)
+def references(font_dir: str) -> References:
+    return References(reference_files(font_dir))
+
+
+def reference_files(font_dir) -> list[Path]:
+    return sorted(p for p in Path(font_dir).rglob("*") if p.suffix.lower() in (".ttf", ".otf")
+                  and p.name.startswith(REFERENCE_FACES) and "Italic" not in p.name)
+
+
+def pair_verdicts(samples: dict, refs: References) -> dict:
+    """samples: (font, character) -> [shape, ...]. Returns {pair: {uses, margin, score, fails, closest}}."""
+    out = {}
+    for (font, char), found in samples.items():
+        if char not in refs.table:
+            continue
+        margins, own, rivals = [], [], defaultdict(int)
+        for one in found[:SAMPLES]:
+            scores = refs.scores(one)
+            rival = max((c for c in scores if c != char), key=scores.get)
+            margins.append(scores[char] - scores[rival])
+            own.append(scores[char])
+            rivals[rival] += 1
+        margin, score = float(np.median(margins)), float(np.median(own))
+        out[(font, char)] = {"uses": len(found), "margin": round(margin, 3), "score": round(score, 3),
+                             "closest": max(rivals, key=rivals.get), "fails": margin < -MARGIN or score < FLOOR}
+    return out

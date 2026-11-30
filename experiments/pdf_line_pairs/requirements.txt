@@ -1,0 +1,6 @@
+numpy>=1.26
+Pillow>=10
+opencv-contrib-python-headless>=4.10,<6
+pypdfium2==5.15.2
+python-bidi==0.6.12
+pyarrow>=15
