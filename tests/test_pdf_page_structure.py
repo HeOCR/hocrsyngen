@@ -270,14 +270,17 @@ def test_page_tags_rename_the_classes_and_refuse_to_guess(tmp_path):
                                                        {**_measured(plain_prose=True), "page": 2},
                                                        {**_measured(table=True), "page": 3}]},
                                {"sha256": b, "pages": [{"page": 1, "unreadable": "page_image"}]}]}
-    got = page_tags.page_tags(result, {"documents": [{"sha256": a, "pages": [2, 1]}]})
+    amounts = {"code": {**result["code"], "pdf_page_structure/fill.py": "d" * 64}, "pages": [{"sha256": s, "page": n, "V": .9, "H": .6, "F": .5}
+                                                 for s, n in ((a, 1), (a, 2), (a, 3), (a, 4), (b, 1))]}
+    got = page_tags.page_tags(result, amounts, {"documents": [{"sha256": a, "pages": [2, 1]}]})
     assert got == {"schema": "pctrain1.page_tags.v1", "tagger_sha256": "c" * 64,
-                   "pages": [{"sha256": a, "page": 1, "tags": ["columns", "digits"]},
-                             {"sha256": a, "page": 2, "tags": []}]}                 # page 3 isn't in the frame
+                   "fill_sha256": "d" * 64,
+                   "pages": [{"sha256": a, "page": 1, "tags": ["columns", "digits"], "V": .9, "H": .6, "F": .5},
+                             {"sha256": a, "page": 2, "tags": [], "V": .9, "H": .6, "F": .5}]}                 # page 3 isn't in the frame
     assert set(page_tags.NAMES) == set(structure.FLAGS)
     for frame in ([{"sha256": b, "pages": [1]}], [{"sha256": a, "pages": [4]}], [{"sha256": a, "pages": [1, 1]}], []):
         with pytest.raises(ValueError):
-            page_tags.page_tags(result, {"documents": frame})
+            page_tags.page_tags(result, amounts, {"documents": frame})
     result["per_document"][0]["pages"][0] = _measured()                             # neither a class nor plain
     with pytest.raises(ValueError, match="disagree"):
-        page_tags.page_tags(result, {"documents": [{"sha256": a, "pages": [1]}]})
+        page_tags.page_tags(result, amounts, {"documents": [{"sha256": a, "pages": [1]}]})
