@@ -109,8 +109,9 @@ candidate `pages`) is the caller's screened list; the receipt should name its sc
 - **Fixed before any run, in code:** at most `PAGE_CAP` = 30 candidate pages per document, picked by a hash of the
   file's sha256 and the page number; a page is eligible with `MIN_LINES` = 5 accepted lines in a document that isn't
   rejected. No option changes them.
-- **Output:** counts only, per document and in `predraw.json`: eligible pages, excluded documents by reason, and the
-  failing fonts of glyph rejections (names, and single characters with their scores). No line text, rows or images.
+- **Output:** per document the verdict, its reasons, the failing fonts' names and line counts per page; in
+  `predraw.json` the eligible pages and the excluded documents by reason and font. No characters, line text, rows or
+  images.
 - **It does not replace the screen.** Its verdicts rest on the examined pages; `screen.py` still runs over the final
   clearance, and may refuse a page this pass called eligible. A document is not offered again with other pages to get
   past a rejection.

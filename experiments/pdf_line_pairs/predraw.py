@@ -85,8 +85,8 @@ def _document(job):
         result.update(
             pages_in_file=count, pages_examined=chosen, verdict_scope=document["verdict_scope"],
             rejected=document["rejected"],
-            failed_pairs=[{k: p[k] for k in ("font", "char", "uses", "margin", "score")}
-                          for p in document["pairs_failed"]],
+            failing_fonts=sorted({p["font"].split("+")[-1] for p in document["pairs_failed"]
+                                  if p["uses"] >= glyphs.SURE_USES}),
             pages=[{"page": p["page"], "lines_found": p["lines_found"], "lines_accepted": p["lines_kept"],
                     **({"refused": p["refused"]} if "refused" in p else {}), "drops": dict(+p["drops"])}
                    for p in report if p["page"] in chosen])
@@ -108,7 +108,7 @@ def summarise(results: list[dict]) -> dict:
         if r["rejected"]:
             excluded.update(["+".join(r["rejected"])])
             if "glyph_disagrees_with_layer" in r["rejected"]:
-                by_font.update({p["font"].split("+")[-1] for p in r["failed_pairs"] if p["uses"] >= glyphs.SURE_USES})
+                by_font.update(r["failing_fonts"])
             continue
         pages = [p["page"] for p in r["pages"] if p["lines_accepted"] >= MIN_LINES]
         short += len(r["pages"]) - len(pages)

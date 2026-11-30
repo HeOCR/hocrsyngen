@@ -71,6 +71,10 @@ def test_eligible_pages_exclusions_and_no_text_in_any_output(tmp_path):
     words = {w for s in SENTENCES for w in s.split() if len(w) > 2}
     assert not any(w in written or w.encode("unicode_escape").decode() in written for w in words)
     assert sorted(p.suffix for p in (tmp_path / "out").rglob("*") if p.is_file()) == [".json"] * 5
+    # a rejected document is described by its reasons and font names, never by characters
+    bad = json.loads((tmp_path / "out/documents/bad.json").read_text())
+    assert bad["rejected"] and bad["failing_fonts"] and "failed_pairs" not in bad and '"char"' not in written
+    assert not any("\u0590" <= c <= "\u05ff" for c in written) and "\\u05" not in written
 
 
 def test_the_page_cap_picks_by_hash_among_the_candidates(tmp_path, monkeypatch):
