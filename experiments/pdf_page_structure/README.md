@@ -42,3 +42,23 @@ Tests: `tests/test_pdf_page_structure.py` (made-up pages; needs `reportlab` and 
 `page_tags.py` writes a result as the tag list a draw script reads (`pctrain1.page_tags.v1`): `multi_column` is named
 `columns` and `digit_heavy` `digits`; a plain page has an empty list. It judges nothing, and stops on a frame page
 that wasn't measured or couldn't be read.
+
+## Page fill (`fill.py`)
+
+```
+python -m experiments.pdf_page_structure.fill --pool pool.json --pdf-dir DIR --out fill.json
+```
+
+`vertical`, `horizontal` and `combined` fill of each listed page's text box (the page less 10% at each side and 8% at
+head and foot, never taken from where the content reaches). Ordinary line gaps up to `line_gap` (0.8 body sizes) count
+as covered; a taller gap doesn't. Text with a letter or digit, ruled cells holding it (up to `cell_lines`), and
+labelled blank rules fill; frames, other rules, shading, empty boxes and cells, and bare underscores or dots don't.
+`horizontal` is the mean width covered over the covered height; `combined` is the product. It's a ranking figure: no
+page is passed or failed. `structure.py` is unchanged by it.
+
+**Limits:** pictures, charts and drawn figures count as empty, so pages with them measure low. Text that is in the
+layer but not seen (hidden, white, covered) counts. A page whose own margins are wider than the fixed box measures
+lower than one with narrow margins, and unruled tables and wide column gaps lower the horizontal figure. Dot leaders
+inside a text piece count as covered. How it ranks real pages hasn't been checked.
+
+Tests: `tests/test_pdf_page_fill.py`.
