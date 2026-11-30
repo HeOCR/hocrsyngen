@@ -131,6 +131,55 @@ def test_a_height_covered_only_by_a_bridge_takes_the_lower_neighbour():
     assert fill.measure_boxes(boxes, (0, 0, 100, 100), 5, 0)["H"] == pytest.approx((10 * .4 + 10 * .45 + 5 * .4) / 25)
 
 
+def _words(page, extra=None):
+    """A column of one short word a row at the right, with whatever `extra(page, y, x_right_of_the_blank)` adds."""
+    y = TOP - 12
+    while y > BOTTOM + 4:
+        word = WORDS[int(y) % len(WORDS)]
+        say(page, RIGHT, y, word)
+        if extra:
+            extra(page, y, RIGHT - pdfmetrics.stringWidth(display(word), "S", 11) - 6)
+        y -= 15
+
+
+@pytest.mark.parametrize("shape", [
+    lambda p, y, x: p.rect(LEFT + 1, y - 2, x - LEFT - 1, 12),                  # a wide empty box beside each word
+    lambda p, y, x: p.rect(LEFT + 1, y - 2, x - LEFT - 1, 4),                   # one too shallow to show its sides
+    lambda p, y, x: [p.rect(a, b, c, d, fill=1, stroke=0) for a, b, c, d in     # a box drawn as thin filled shapes
+                     ((LEFT + 1, y - 2, x - LEFT - 1, .6), (LEFT + 1, y + 10, x - LEFT - 1, .6),
+                      (LEFT + 1, y - 2, .6, 12), (x - .6, y - 2, .6, 12))],
+    lambda p, y, x: (p.line(LEFT + 1, y - 2, x, y - 2), p.line(LEFT + 1, y - 2, LEFT + 1, y + 9)),     # one side
+    lambda p, y, x: (p.line(LEFT + 1, y - 2, x, y - 2), p.line(x - 90, y - 6, x - 90, y + 9)),   # crossed mid-way
+])
+def test_a_boxs_edge_or_a_crossed_rule_is_not_a_blank(shape):
+    alone = _page(_words)
+    assert alone["H"] < .1 and _page(lambda p: _words(p, shape)) == alone
+
+
+def test_an_empty_grid_with_labels_beside_its_lines_measures_as_the_labels_alone():
+    def grid(p):
+        _words(p)
+        ys = [TOP - 14 - 30 * i for i in range(20)]
+        for y in ys:
+            p.line(LEFT, y, RIGHT - 60, y)
+        for x in (LEFT, LEFT + 100, LEFT + 200, RIGHT - 60):
+            p.line(x, ys[-1], x, ys[0])
+    assert _page(grid) == _page(_words)
+
+
+def test_the_gate_reports_how_much_of_what_it_covers_comes_from_blanks():
+    area = (LEFT, BOTTOM, RIGHT, TOP)
+    lines = lambda p, y, x: p.line(LEFT + 1, y - 2, x, y - 2)                    # real writing lines: content
+    got = fill.gate_document(_document(lambda p: _words(p, lines), _block), area)
+    first, second = got["pages"]
+    assert not got["rejected"] and first["blank_share"] > .85 and second["blank_share"] == 0, got
+    assert .4 < got["blank_share"] < .55, got
+    boxes = lambda p, y, x: p.rect(LEFT + 1, y - 2, x - LEFT - 1, 12)
+    got = fill.gate_document(_document(lambda p: _words(p, boxes)), area)
+    assert got["rejected"] and got["blank_share"] == 0, got
+    assert "blank_share" not in _page(_block)                                    # the ranking figures are unchanged
+
+
 def _document(*draws, crop=None):
     pdfmetrics.registerFont(TTFont("S", str(FACE)))
     data = io.BytesIO()

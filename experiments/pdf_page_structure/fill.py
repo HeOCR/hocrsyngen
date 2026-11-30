@@ -12,7 +12,8 @@ and height on every side: never the content's own extent. Content is clipped to 
 - the boxes of text lines that hold a letter or a digit;
 - a ruled table's cell, or a stroked box, that holds such text and is no taller than a few lines. It counts at its full
   width only if it is no wider than FIELD_SHARE of the text area; a wider one counts only through its text and blanks;
-- a blank rule with a label beside it, over its own length.
+- a blank rule with a label beside it, over its own length. A box's edge or a grid line is not a blank: a rule that a
+  vertical rule meets or crosses anywhere, or that has a twin with the same ends close above or below, is left out.
 Nothing else fills: no frames, other rules, shading, empty boxes or empty cells, and no bare underscores or dots.
 
 Gaps are bridged only between two pieces of content, never between content and the edge of the text area.
@@ -46,14 +47,25 @@ CONSTANTS = {
     "across_share": .10,    # ACROSS_SHARE of the text area's width: the horizontal bridge is never more than this
     "cell_lines": 4.0,      # a taller cell or box than this many body sizes x 1.2 counts only through its text
     "field_share": .35,     # FIELD_SHARE: a wider cell or box counts only through its text and blanks
+    "twin_pt": 8.0,         # two rules with the same ends this close are the two edges of a shallow box, not blanks
 }
 GATE = .80                  # made documents only: the least V, and the least H, any page may have
 
 
-def labelled_blanks(across, used, tables, pieces):
-    """Rules to write on: beside a label on its baseline, under no text, outside tables (the form rule's own test)."""
+def part_of_a_shape(rule, across, down):
+    """Is this horizontal rule a box's edge or a grid line rather than a line on its own?"""
+    y, x0, x1 = rule
+    if any(x0 - 2 <= x <= x1 + 2 and y0 - 2 <= y <= y1 + 2 for x, y0, y1 in down):
+        return True
+    # a box too shallow for its sides to be read as rules still has two edges with the same ends
+    return any(0 < abs(other - y) <= CONSTANTS["twin_pt"] and abs(a - x0) <= 2 and abs(b - x1) <= 2
+               for other, a, b in across)
+
+
+def labelled_blanks(across, down, used, tables, pieces):
+    """Rules to write on: lines on their own, beside a label on its baseline, under no text, outside tables."""
     for y, x0, x1 in across:
-        if ("h", (y, x0, x1)) in used or not 25 <= x1 - x0 <= 400:
+        if ("h", (y, x0, x1)) in used or not 25 <= x1 - x0 <= 400 or part_of_a_shape((y, x0, x1), across, down):
             continue
         if any(b[0] - 1 <= (x0 + x1) / 2 <= b[2] + 1 and b[1] - 1 <= y <= b[3] + 1 for b in tables):
             continue
@@ -143,8 +155,10 @@ def text_area(page):
     return left + dx, bottom + dy, right - dx, top - dy
 
 
-def page_fill(page, area=None) -> dict:
-    """V, H and F of one page over `area` (left, bottom, right, top in points), or over text_area(page)."""
+def page_fill(page, area=None, blank_share=False) -> dict:
+    """V, H and F of one page over `area` (left, bottom, right, top in points), or over text_area(page). With
+    `blank_share`, also the part of the covered width (F, the area under content) that is there because of blank rules:
+    (F - F without them) / F."""
     refusal = extract.page_refusal(page)
     if refusal:
         return {"unreadable": refusal}
@@ -166,14 +180,20 @@ def page_fill(page, area=None) -> dict:
     widest = CONSTANTS["field_share"] * (area[2] - area[0])
     fields = list(filled_cells(across, down, tables, used, pieces, body)) + list(filled_boxes(boxes, tables, pieces, body))
     items += [f for f in fields if f[2] - f[0] <= widest]
-    items += labelled_blanks(across, used, tables, pieces)
-    return measure_boxes(items, area, CONSTANTS["line_gap"] * body, CONSTANTS["across_gap"] * body)
+    gaps = CONSTANTS["line_gap"] * body, CONSTANTS["across_gap"] * body
+    blanks = list(labelled_blanks(across, down, used, tables, pieces))
+    figures = measure_boxes(items + blanks, area, *gaps)
+    if blank_share:
+        without = measure_boxes(items, area, *gaps)["F"]
+        figures["blank_share"] = _down(max(0.0, figures["F"] - without) / figures["F"]) if figures["F"] else 0.0
+    return figures
 
 
 def gate_document(data: bytes, areas) -> dict:
     """The made-document gate. `areas` is the template's declared text area (left, bottom, right, top in points), one
     for every page or a list with one per page; there is no default. Returns each page's figures, the lowest V and H,
-    and `rejected`."""
+    `rejected`, and the share of the covered width that comes from blank rules, per page and for the document (over
+    the pages that could be read). That share is for the report; it decides nothing."""
     if not areas:
         raise ValueError("the gate needs the template's declared text area")
     with pdfium.PdfDocument(data) as doc:
@@ -184,11 +204,15 @@ def gate_document(data: bytes, areas) -> dict:
     pages = []
     for number, area in enumerate(per_page, 1):
         with pdfium.PdfDocument(data) as doc:
-            figures = page_fill(doc[number - 1], area)
+            figures = page_fill(doc[number - 1], area, blank_share=True)
         passes = "unreadable" not in figures and figures["V"] >= GATE and figures["H"] >= GATE
         pages.append({"page": number, **figures, "passes": passes})
     read = [p for p in pages if "unreadable" not in p]
+    # each page's share, weighted by what it covers of its own area
+    covered = sum(p["F"] for p in read)
+    from_blanks = _down(sum(p["F"] * p["blank_share"] for p in read) / covered) if covered else 0.0
     return {"gate": GATE, "pages": pages, "rejected": not pages or not all(p["passes"] for p in pages),
+            "blank_share": from_blanks,
             "lowest_V": min((p["V"] for p in read), default=None), "lowest_H": min((p["H"] for p in read), default=None)}
 
 

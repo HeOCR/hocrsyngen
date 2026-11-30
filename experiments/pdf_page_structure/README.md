@@ -56,7 +56,11 @@ template's margins). Gaps are bridged only between content: down to `line_gap` (
 only up to 35% of the area's width. Figures have six decimals and are never rounded up. For ranking, no page is passed or
 failed. **Made documents** are gated by `gate_document(pdf_bytes, declared_areas)`: every page needs `V >= 0.80` and
 `H >= 0.80` over the template's declared margins; one low or unreadable page rejects the whole document, and the lowest
-figures are returned. `structure.py`, and so every class, is unchanged; `page_tags.py` passes `V`, `H` and `F` on and
+figures are returned, with `blank_share` per page and per document: the part of the covered width that comes from
+labelled writing lines (for the report; it decides nothing). A writing line is content, so a page of short labels with
+long lines can pass; it isn't to be used as padding. A rule that a vertical rule meets or crosses, or that has a twin
+within 8 pt, is a box's edge or a grid line and fills nothing; this also leaves out a real writing line with tick
+marks across it, such as a comb field. `structure.py`, and so every class, is unchanged; `page_tags.py` passes `V`, `H` and `F` on and
 stops without them.
 
 **Columns and the across bridge:** a gutter no wider than 3 body sizes and 10% of the area counts as filled, so an
