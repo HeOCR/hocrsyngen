@@ -14,7 +14,7 @@ from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import canvas
 
 from experiments.pdf_line_pairs.order import display
-from experiments.pdf_page_structure import structure
+from experiments.pdf_page_structure import page_tags, structure
 from tests.test_pdf_line_pairs import FACE, SENTENCES
 
 W, H = 420, 595
@@ -257,3 +257,27 @@ def test_a_pool_run_gives_counts_and_never_text(tmp_path):
     pool.write_text(json.dumps({"receipt": "made-up", "documents": [{**entry("a", [1]), "sha256": "0" * 64}]}))
     with pytest.raises(ValueError, match="differs"):
         structure.measure(pool, tmp_path)
+
+
+def _measured(**flags):
+    return {"page": 1, **{k: False for k in structure.FLAGS + ("plain_prose",)}, **flags}
+
+
+def test_page_tags_rename_the_classes_and_refuse_to_guess(tmp_path):
+    a, b = "a" * 64, "b" * 64
+    result = {"code": {"pdf_page_structure/structure.py": "c" * 64},
+              "per_document": [{"sha256": a, "pages": [_measured(multi_column=True, digit_heavy=True),
+                                                       {**_measured(plain_prose=True), "page": 2},
+                                                       {**_measured(table=True), "page": 3}]},
+                               {"sha256": b, "pages": [{"page": 1, "unreadable": "page_image"}]}]}
+    got = page_tags.page_tags(result, {"documents": [{"sha256": a, "pages": [2, 1]}]})
+    assert got == {"schema": "pctrain1.page_tags.v1", "tagger_sha256": "c" * 64,
+                   "pages": [{"sha256": a, "page": 1, "tags": ["columns", "digits"]},
+                             {"sha256": a, "page": 2, "tags": []}]}                 # page 3 isn't in the frame
+    assert set(page_tags.NAMES) == set(structure.FLAGS)
+    for frame in ([{"sha256": b, "pages": [1]}], [{"sha256": a, "pages": [4]}], [{"sha256": a, "pages": [1, 1]}], []):
+        with pytest.raises(ValueError):
+            page_tags.page_tags(result, {"documents": frame})
+    result["per_document"][0]["pages"][0] = _measured()                             # neither a class nor plain
+    with pytest.raises(ValueError, match="disagree"):
+        page_tags.page_tags(result, {"documents": [{"sha256": a, "pages": [1]}]})

@@ -38,3 +38,7 @@ fixed on made-up pages before any real page was measured.
 - Pages that are rotated, have no text objects or are mostly one image are `unreadable`.
 
 Tests: `tests/test_pdf_page_structure.py` (made-up pages; needs `reportlab` and `pdf_line_pairs/requirements.txt`).
+
+`page_tags.py` writes a result as the tag list a draw script reads (`pctrain1.page_tags.v1`): `multi_column` is named
+`columns` and `digit_heavy` `digits`; a plain page has an empty list. It judges nothing, and stops on a frame page
+that wasn't measured or couldn't be read.
