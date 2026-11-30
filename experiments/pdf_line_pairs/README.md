@@ -100,6 +100,25 @@ homography with per-line shifts takes mild curl; strongly curled lines are dropp
 pages with simulated capture only: they are to be fixed with a first pilot before a real batch, followed by an audit of
 a random sample of crops (punctuation included).
 
+## Pre-draw pass over a candidate pool (`predraw.py`)
+
+Run before pages are drawn for printing, so that the draw takes only pages likely to yield lines. The pool
+(`pdf_line_pairs.predraw_pool.v1`: a `receipt`, and per document `source_id`, `file`, `sha256` and optionally the
+candidate `pages`) is the caller's screened list; the receipt should name its screening records. It isn't a clearance.
+
+- **Fixed before any run, in code:** at most `PAGE_CAP` = 30 candidate pages per document, picked by a hash of the
+  file's sha256 and the page number; a page is eligible with `MIN_LINES` = 5 accepted lines in a document that isn't
+  rejected. No option changes them.
+- **Output:** per document the verdict, its reasons, the failing fonts' names and line counts per page; in
+  `predraw.json` the eligible pages and the excluded documents by reason and font. No characters, line text, rows or
+  images.
+- **It does not replace the screen.** Its verdicts rest on the examined pages; `screen.py` still runs over the final
+  clearance, and may refuse a page this pass called eligible. A document is not offered again with other pages to get
+  past a rejection.
+- **It shifts what gets drawn** towards documents and typefaces the check accepts. Report the exclusions with any
+  draw made from it.
+- A stopped run continues from the finished documents; `--workers` splits the pool by document.
+
 ## Capture models (`build.py`)
 
 See `capture.py` for each model and its calibration. Phone variants need a TRAIN phone fit supplied with its pinned
@@ -115,5 +134,5 @@ Private tags for rows (`--tags`) go only to `private-tags.jsonl.gz`.
 
 ## Tests
 
-`tests/test_pdf_line_pairs.py` and `tests/test_pdf_line_pairs_real.py` use made-up pages and need the packages in
+The `tests/test_pdf_line_pairs*.py` files use made-up pages and need the packages in
 `requirements.txt` plus `reportlab`, `fonttools` and `pytest`; without them they are skipped.
