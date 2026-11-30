@@ -4,7 +4,9 @@ The reference faces can't cover every design. A digit drawn at the height of the
 nearly a Latin o, or an unusual letter form can lose narrowly to another character although the layer is right. Only
 such a near miss (glyphs.pair_verdicts) is looked at again, and only against a font program the file really embeds,
 through that program's own Unicode character map. It is not independent evidence about the map: a producer could write
-the program's map from the same wrong text layer. That is why a clear miss is never looked at again.
+the program's map from the same wrong text layer, and then the embedded glyph always agrees. So a clear miss is never
+looked at again, and one condition rests on nothing in the file: by ink shape alone, with no size or position terms, the
+reference faces must rank the claimed character first among all their characters (shape_lead).
 """
 from __future__ import annotations
 
@@ -76,11 +78,24 @@ def _match(program_glyphs, drawn):
     return [round(float(v), 3) for v in np.median(np.array(rows), axis=0)]
 
 
-def confirms(programs: Programs, char: str, verdict: dict, drawn: list, keys: list) -> dict | None:
+def shape_lead(refs, char: str, drawn: list) -> float:
+    """Median over the samples of (the claimed character's best ink agreement in any reference face) minus (the best of
+    any other character's). Zero or more: by shape alone the claimed character ranks first."""
+    leads = []
+    for one in drawn:
+        ink = {c: float((row[0] @ one[0]).max()) for c, row in refs.table.items()}
+        leads.append(ink[char] - max(v for c, v in ink.items() if c != char))
+    return float(np.median(leads))
+
+
+def confirms(programs: Programs, refs, char: str, verdict: dict, drawn: list, keys: list) -> dict | None:
     """The evidence for taking a failed pair after all, or None. `keys[i]` is the program that drew `drawn[i]`."""
     if verdict["score"] < glyphs.FLOOR or verdict["margin"] < -NEAR_MARGIN:
         return None
     if not drawn or len(keys) != len(drawn) or None in keys:
+        return None
+    lead = shape_lead(refs, char, drawn)
+    if lead < 0:
         return None
     own = [programs.glyph(key, char) for key in keys]
     if any(g is None for g in own):
@@ -92,4 +107,4 @@ def confirms(programs: Programs, char: str, verdict: dict, drawn: list, keys: li
     rival_ink = _match(rival, drawn)[0] if all(g is not None for g in rival) else None
     if rival_ink is not None and rival_ink >= ink:
         return None
-    return {"own_ink": ink, "own_rise_difference": rise, "own_drop_difference": drop, "own_rival_ink": rival_ink}
+    return {"reference_ink_lead": round(lead, 3), "own_ink": ink, "own_rise_difference": rise, "own_drop_difference": drop, "own_rival_ink": rival_ink}

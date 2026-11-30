@@ -82,7 +82,8 @@ def builder_pins(reference_fonts) -> dict:
     return {"commit": commit, "code": {p.name: sha(p.read_bytes()) for p in sorted(here.glob("*.py"))},
             "ocr_model_or_learned_recognizer": None,
             "character_map_check": "glyph-shape template comparison on the source render only; a near miss is also "
-                                   "compared with the glyph the file's own embedded font gives the character",
+                                   "compared with the glyph the file's own embedded font gives the character, and is taken only if "
+                                   "reference ink shape alone ranks the character first",
             "reference_fonts": {p.name: sha(p.read_bytes()) for p in glyphs.reference_files(reference_fonts)},
             "thresholds": {"glyph_margin": glyphs.MARGIN, "glyph_floor": glyphs.FLOOR,
                            "glyph_sure_uses": glyphs.SURE_USES, "own_font_near_margin": ownfont.NEAR_MARGIN,
@@ -151,7 +152,7 @@ def verified_lines(pdf: bytes, refs, excluded, max_pages, stats: Counter, pages_
     failed, confirmed = {}, {}
     for pair, v in verdicts.items():
         if v["fails"]:
-            own = ownfont.confirms(programs, pair[1], v, samples.shapes[pair], drawn_by[pair])
+            own = ownfont.confirms(programs, refs, pair[1], v, samples.shapes[pair], drawn_by[pair])
             if own:
                 confirmed[pair] = {**v, **own}
             else:

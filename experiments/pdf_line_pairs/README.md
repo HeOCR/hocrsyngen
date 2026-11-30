@@ -60,12 +60,15 @@ Nothing is kept or dropped because a model can or can't read it, and `ocr_text` 
   **Punctuation isn't compared,** so a sample audit has to cover it.
 - **Near misses (`ownfont.py`):** a design the reference faces don't cover can lose narrowly to another character with
   a right layer (digits no taller than the Hebrew letters; a samekh next to a Latin o). A failing pair is taken after
-  all only if all of this holds: the claimed character still reaches `FLOOR`; the rival wins by no more than
+  all only if all of this holds: **by ink shape alone** (no size or position terms) the reference faces rank the claimed
+  character first among all their characters, which the file can't influence; the claimed character still reaches `FLOOR`; the rival wins by no more than
   `NEAR_MARGIN`; the file embeds the font program that drew **every** held sample; each program's own Unicode map has
   the character; that glyph matches the ink (`OWN_INK`) at the same height (`OWN_SHIFT`); and the rival's glyph, where
   the programs have it, matches no better. Taken pairs are listed under `pairs_taken_on_own_font`. **This is weaker
-  evidence than the reference faces:** a producer can write a program's map from the same wrong text layer, so for a
-  taken pair only the near-miss bound stands against that. A program with no Unicode map gives no second opinion.
+  evidence than the reference faces:** a producer can write a program's map from the same wrong text layer. Against that
+  stand only the reference-shape condition and the near-miss bound, so a wrong character whose shape the references find
+  closest to the claimed one can still pass. A program with no Unicode map gives no second opinion. The shape condition
+  was chosen after measuring the rule without it on made-up wrong claims.
 - **Order:** the logical order is rebuilt from where the glyphs are, and must reproduce the drawn order under the
   Unicode bidi algorithm. Lines with more than one possible reading are dropped; number joins and Latin with digits
   also need the PDF reader's own order to agree. Misplaced Hebrew final letters reject a document.

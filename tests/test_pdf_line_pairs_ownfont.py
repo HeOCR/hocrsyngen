@@ -45,7 +45,7 @@ def _ask(char, drawn, data, margin=-0.15, score=0.7, closest="s", keys=1):
     programs = ownfont.Programs()
     key = programs.add_data(data) if data else None
     verdict = {"margin": margin, "score": score, "closest": closest}
-    return ownfont.confirms(programs, char, verdict, [drawn] * 3, [key] * 3 if keys else [key, key, None])
+    return ownfont.confirms(programs, glyphs.references(str(FONTS)), char, verdict, [drawn] * 3, [key] * 3 if keys else [key, key, None])
 
 
 def test_a_near_miss_is_taken_only_with_the_programs_own_matching_glyph():
@@ -68,6 +68,20 @@ def test_a_near_miss_is_taken_only_with_the_programs_own_matching_glyph():
     assert _ask("5", five, _font_bytes(bare)) is None
 
 
+def test_a_map_wrong_together_with_the_layer_cannot_pass_on_its_own_say_so():
+    """The worst case: the file's program draws another character under the claimed one, so it always agrees."""
+    refs = glyphs.references(str(FONTS))
+    for claimed, shown in (("3", "8"), ("6", "0"), ("ם", "פ"), ("ר", "ד")):
+        def lie(font, claimed=claimed, shown=shown):
+            for table in font["cmap"].tables:
+                table.cmap[ord(claimed)] = table.cmap[ord(shown)]
+        data = _font_bytes(lie)
+        drawn = _drawn(data, claimed)                        # the program's glyph and the ink are the same
+        assert ownfont.shape_lead(refs, claimed, [drawn] * 3) < 0, (claimed, shown)
+        # even with a verdict inside the bound, and even though the program agrees, it stays failed
+        assert _ask(claimed, drawn, data, closest=shown if shown != claimed else "s") is None
+
+
 def test_the_rival_matching_as_well_keeps_the_pair_failed():
     def same_glyph(font):
         for table in font["cmap"].tables:
@@ -76,16 +90,16 @@ def test_the_rival_matching_as_well_keeps_the_pair_failed():
     assert _ask("5", _drawn(data, "5"), data) is None
 
 
-SHORT, HEIGHT = "015", 0.74
+SHORT, WIDTH, HEIGHT = "3", 1.08, 0.66
 
 
 def _short_digits(font):
-    """Digits drawn lower, as some Hebrew text faces draw them."""
+    """A digit drawn lower, as some Hebrew text faces draw theirs: its height loses it the comparison, not its shape."""
     cmap, glyph_set = font.getBestCmap(), font.getGlyphSet()
     for char in SHORT:
         name = cmap[ord(char)]
         pen = TTGlyphPen(glyph_set)
-        glyph_set[name].draw(TransformPen(pen, (1, 0, 0, HEIGHT, 0, 0)))
+        glyph_set[name].draw(TransformPen(pen, (WIDTH, 0, 0, HEIGHT, 0, 0)))
         font["glyf"][name] = pen.glyph()
 
 
@@ -115,7 +129,7 @@ def _check(pdf):
 
 
 def test_end_to_end_on_a_page_that_embeds_its_whole_font(monkeypatch):
-    numbers = ["105050151505", "510005511015", "015055015105"]
+    numbers = ["313233343536", "737839303132", "334353637383"]
     pdf = _embedded_pdf(_font_bytes(_short_digits), numbers)
     with monkeypatch.context() as patch:
         patch.setattr(ownfont, "NEAR_MARGIN", -1.0)          # as before this check existed
@@ -127,5 +141,6 @@ def test_end_to_end_on_a_page_that_embeds_its_whole_font(monkeypatch):
     got, document = _check(pdf)
     assert document["rejected"] == [] and sorted(got) == sorted(numbers), document
     taken = document["pairs_taken_on_own_font"]
-    assert taken and all(p["own_ink"] >= ownfont.OWN_INK for p in taken)
+    assert [p["char"] for p in taken] == ["3"], taken
+    assert all(p["own_ink"] >= ownfont.OWN_INK and p["reference_ink_lead"] >= 0 for p in taken)
     assert build.character_map_report({"d": document})["pairs_taken_on_own_font"] == len(taken)
