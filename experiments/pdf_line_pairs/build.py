@@ -11,7 +11,7 @@ import hashlib
 import io
 import json
 import subprocess
-from collections import Counter
+from collections import Counter, defaultdict
 from pathlib import Path
 
 import numpy as np
@@ -20,7 +20,7 @@ import pyarrow.parquet as pq
 import pypdfium2 as pdfium
 from PIL import Image
 
-from . import capture, extract, glyphs, verify
+from . import capture, extract, glyphs, ownfont, verify
 
 CLEARANCE = "pdf_line_pairs.clearance.v1"
 PUBLIC_IMAGE = {"pd_il", "cc0", "cc_by", "cc_by_sa"}
@@ -70,6 +70,7 @@ def character_map_report(documents: dict) -> dict:
     candidates = sum(d.get("lines_after_geometry", 0) for d in documents.values())
     by_font = sum((Counter(d.get("glyph_check_lines_dropped_by_font", {})) for d in documents.values()), Counter())
     return {"documents": len(documents), "documents_rejected": len(rejected), "rejected_documents_fonts": rejected,
+            "pairs_taken_on_own_font": sum(len(d.get("pairs_taken_on_own_font", [])) for d in documents.values()),
             "lines_reaching_the_check": candidates, "lines_dropped": dropped,
             "share_dropped": round(dropped / candidates, 4) if candidates else None,
             "lines_dropped_by_font": dict(by_font), "punctuation_checked": False}
@@ -80,10 +81,12 @@ def builder_pins(reference_fonts) -> dict:
     commit = subprocess.run(["git", "-C", str(here), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
     return {"commit": commit, "code": {p.name: sha(p.read_bytes()) for p in sorted(here.glob("*.py"))},
             "ocr_model_or_learned_recognizer": None,
-            "character_map_check": "glyph-shape template comparison on the source render only",
+            "character_map_check": "glyph-shape template comparison on the source render only; a near miss is also "
+                                   "compared with the glyph the file's own embedded font gives the character",
             "reference_fonts": {p.name: sha(p.read_bytes()) for p in glyphs.reference_files(reference_fonts)},
             "thresholds": {"glyph_margin": glyphs.MARGIN, "glyph_floor": glyphs.FLOOR,
-                           "glyph_sure_uses": glyphs.SURE_USES, "final_error_share": verify.FINAL_ERROR_SHARE,
+                           "glyph_sure_uses": glyphs.SURE_USES, "own_font_near_margin": ownfont.NEAR_MARGIN,
+                           "own_font_ink": ownfont.OWN_INK, "own_font_shift": ownfont.OWN_SHIFT, "final_error_share": verify.FINAL_ERROR_SHARE,
                            "other_ink_px": verify.OTHER_INK_PX, "split_em": extract.SPLIT_EM,
                            "space_em": extract.SPACE_EM}}
 
@@ -101,6 +104,7 @@ def verified_lines(pdf: bytes, refs, excluded, max_pages, stats: Counter, pages_
     with pdfium.PdfDocument(pdf) as doc:
         count = len(doc)
     samples, staged = glyphs.Samples(), []
+    programs, drawn_by = ownfont.Programs(), defaultdict(list)   # pair -> the program of each shape that is held
     for number in range(count if max_pages is None else min(count, max_pages)):
         report = {"page": number + 1, "lines_found": 0, "lines_kept": 0, "drops": Counter()}
         pages_report.append(report)
@@ -116,7 +120,7 @@ def verified_lines(pdf: bytes, refs, excluded, max_pages, stats: Counter, pages_
         report["lines_found"] = len(lines)
         full, bare, to_pixel = verify.render_pair(pdf, number)
         changed = np.abs(full - bare).max(axis=2) > verify.CHANGE
-        kept = []
+        kept, sampled = [], []
         for i, line in enumerate(lines):
             reason, box = line.reason, None
             if reason is None:
@@ -129,12 +133,29 @@ def verified_lines(pdf: bytes, refs, excluded, max_pages, stats: Counter, pages_
                 if char.text in glyphs.ALPHABET:
                     shape = verify.glyph_shape(char, changed, to_pixel)
                     if shape is not None:
-                        samples.add((char.font, char.text), shape)
+                        pair = (char.font, char.text)
+                        held = len(samples.shapes.get(pair, ()))
+                        samples.add(pair, shape)
+                        if len(samples.shapes[pair]) > held:
+                            sampled.append((pair, char.index))
+        if sampled:
+            with pdfium.PdfDocument(pdf) as doc:
+                textpage = doc[number].get_textpage()
+                for pair, index in sampled:
+                    drawn_by[pair].append(programs.add(textpage, index))
+                textpage.close()
         image = Image.fromarray(full.astype("uint8")) if number + 1 in keep_images else None
         staged.append((number + 1, image, kept, report))
         del full, bare, changed
     verdicts = glyphs.pair_verdicts(samples, refs)
-    failed = {pair: v for pair, v in verdicts.items() if v["fails"]}
+    failed, confirmed = {}, {}
+    for pair, v in verdicts.items():
+        if v["fails"]:
+            own = ownfont.confirms(programs, pair[1], v, samples.shapes[pair], drawn_by[pair])
+            if own:
+                confirmed[pair] = {**v, **own}
+            else:
+                failed[pair] = v
     wrong, words = verify.final_letter_errors(line.text for _, _, kept, _ in staged for line, _ in kept)
     reasons = []
     if any(v["uses"] >= glyphs.SURE_USES for v in failed.values()):
@@ -156,6 +177,7 @@ def verified_lines(pdf: bytes, refs, excluded, max_pages, stats: Counter, pages_
                     verdict_scope="every_page" if len(examined) == count else "listed_pages_only")
     document.update(glyph_check_lines_dropped=sum(by_font.values()), glyph_check_lines_dropped_by_font=dict(by_font),
                     pairs_tested=len(verdicts), pairs_failed=[{"font": f, "char": c, **v} for (f, c), v in failed.items()],
+                    pairs_taken_on_own_font=[{"font": f, "char": c, **v} for (f, c), v in confirmed.items()],
                     final_letter_errors=wrong, hebrew_words=words, rejected=reasons, lines_after_geometry=before)
     out = []
     for number, image, kept, report in staged:
