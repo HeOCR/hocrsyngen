@@ -24,7 +24,8 @@ def screen(clearance_path, pdf_dir, reference_fonts) -> dict:
         if build.sha(data) != entry["sha256"]:
             raise ValueError(f"{entry['source_id']}: the file differs from its cleared sha256")
         pages, document = [], documents.setdefault(entry["source_id"], {})
-        build.verified_lines(data, refs, set(entry.get("pages_excluded", [])), None, Counter(), pages, document)
+        build.verified_lines(data, refs, set(entry.get("pages_excluded", [])), None, Counter(), pages, document,
+                             pointed=build.asks_pointed(clearance))
         sources[entry["source_id"]] = {
             "sha256": entry["sha256"], "rejected": document.get("rejected", []),
             **{k: document[k] for k in ("verdict_scope", "pages_in_file", "pages_examined_count", "pages_examined")},
@@ -33,6 +34,7 @@ def screen(clearance_path, pdf_dir, reference_fonts) -> dict:
                       for p in pages]}
     every = [p for s in sources.values() for p in s["pages"]]
     return {"schema": "pdf_line_pairs.screen.v1", "builder": build.builder_pins(reference_fonts),
+            "pointed_lines": build.asks_pointed(clearance),
             "clearance": {"receipt": clearance["receipt"], "sha256": build.sha(Path(clearance_path).read_bytes())},
             "totals": {"sources": len(sources), "pages": len(every),
                        "pages_with_lines": sum(p["lines_accepted"] > 0 for p in every),

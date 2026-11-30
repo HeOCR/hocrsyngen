@@ -61,8 +61,35 @@ Nothing is kept or dropped because a model can or can't read it, and `ocr_text` 
 - **Order:** the logical order is rebuilt from where the glyphs are, and must reproduce the drawn order under the
   Unicode bidi algorithm. Lines with more than one possible reading are dropped; number joins and Latin with digits
   also need the PDF reader's own order to agree. Misplaced Hebrew final letters reject a document.
-- **Dropped in this version:** pointed text, dot leaders, letter-spaced words, lines that may join two columns.
+- **Dropped in this version:** pointed text (unless the clearance asks for it, below), dot leaders, letter-spaced words, lines that may join two columns.
   With the typeface lean above, **forms and tables may be thinned.**
+
+## Pointed lines (`pointed.py`, off unless the clearance has `"pointed_lines": true`)
+
+The switch is in the clearance, so a screen and the run after it take the same lines. Without it nothing changes.
+
+A pointed line is kept only if: the letters, without their points, pass the order check; every point has **a box of its
+own** and exactly one letter whose advance holds it (a holam may sit just past its letter's left edge); the signs on
+each letter are a legal set; each sits at its sign's height (and the shin and sin dots on their sides); and its drawn
+parts have the sign's arrangement (count, how they stand, a plain bar against a bar with a stem). Fonts must be
+nameable and not held out (`fonts_excluded.json`). A point no line can take refuses the lines beside it, and a piece
+close beside a refused pointed piece goes with it.
+
+**Where it works, and where it doesn't (made-up pages):**
+- It takes lines only from files that place each point as its own glyph with its own box. In the made-up tests this
+  program places them itself.
+- **Chrome's PDF output and LibreOffice's give no point a box of its own** (a letter and its points share one cluster's
+  box), so every pointed line from them is refused (`mark_has_no_own_box` and related reasons): **no yield.** Other
+  producers, word processors and typesetting tools among them, are untested.
+
+**What it can't tell apart or doesn't see:**
+- Placement rests on **position alone**: the PDF library orders this text by position, so the layer's order adds nothing.
+- Single dots (holam, hiriq, dagesh, shin and sin dots) are told apart only by where they are. On a shin, a holam named
+  as a sin dot (or the reverse) passes when both dots are named. Qamats and qamats qatan look alike in most faces.
+- The shape rules were set on made-up pages in one face with unshaped, computed positions. Other designs may be
+  refused, and the rates of wrong acceptance and of loss on real files are **not measured**. Check a sample by eye
+  before any training use.
+- Accents (te'amim), upper and lower dots and composed letter-and-point glyphs are refused.
 
 ## Real captures (`real.py`)
 
