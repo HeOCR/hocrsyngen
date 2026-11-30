@@ -146,6 +146,8 @@ def test_clearance_is_enforced_and_rows_name_their_source(tmp_path):
     rows = pq.read_table(tmp_path / "out/public/train-00000.parquet").to_pylist()
     assert manifest["builder"]["ocr_model_or_learned_recognizer"] is None and len(rows) == 2 * len(SENTENCES)
     assert manifest["character_map_check"]["documents_rejected"] == 0
+    assert manifest["documents"]["made-up-a"]["verdict_scope"] == "every_page"
+    assert manifest["documents"]["made-up-a"]["pages_examined"] == [1]
     for row in rows:
         assert row["source_pdf_sha256"] == entry["sha256"] and row["source_url"] == "madeup:a"
         assert row["text"] in SENTENCES and row["ocr_text"] is None and "private-tag" not in row["tags"]
