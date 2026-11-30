@@ -43,14 +43,20 @@ No recognizer reads a line, so nothing is kept or dropped because a model can or
 
 ## Real captures (`real.py`)
 
-Inputs: `pages.json` (from the print kit: `page_id`, `source_id`, `page`) and `captures.json` (`file`, `sha256`,
-`kind` = `scan` or `phone`, `consent_ref`). The printed sheet carries a QR code `PCT1:<page id>` outside the page's own
-content.
+Before printing, `screen.py` runs the same whole-document check over the cleared sources and lists each page's accepted
+line count, so that pages that would yield nothing aren't printed.
 
-1. A phone photo without a consent reference isn't read.
-2. A local face and person check runs first; any hit drops the capture. The built-in detectors (OpenCV Haar faces and
+Inputs: `pages.json` (from the print kit: `page_id`, `source_id`, `page`) and `captures.json` (`file`, `sha256`,
+`kind` = `scan` or `phone`, `consent_ref`, and for phone photos intake's `people_check`: `result` = `pass`,
+`detector`). The printed sheet carries a QR code `PCT1-<page id>`, which may be printed twice, outside the source
+page's crop box. Output is cut to that box.
+
+1. A phone photo without a consent reference and intake's passed people check isn't read. Intake's check is the gate.
+2. A second local face and person check runs before anything else and can only add drops. The built-in detectors (OpenCV Haar faces and
    HOG pedestrians) are weak, and their recall has not been measured. Pass a stronger local one to `build_real`.
-3. The capture is tied to a page by its code, or else by image matching that clearly prefers one page.
+3. The capture is tied to a page by its code (read from the whole picture and from each side's strip). Two different
+   page ids, or only a foreign code, drop it. With no readable code, image matching must clearly prefer one page. That
+   fallback has been tried only on simple made-up pages.
 4. It is registered to the source render (one homography, then a small shift per line) and cut to the page, so no
    output pixel comes from outside the source page, the code band included.
 5. A line is kept only if the pictures agree along its whole length and it is sharp enough

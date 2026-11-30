@@ -19,15 +19,23 @@ OTHER = ["הדייגים חזרו אל הנמל לפני שקיעת החמה", "
          "רוח קלה הזיזה את הווילונות כל הבוקר"]
 
 
-def sheet(page_gray, code):
-    """The printed sheet: the page scaled into the sheet, and the code band below it, outside the page."""
+def sheet(page_gray, code, top_code=None, payload="PCT1-{}"):
+    """The printed sheet: the page scaled into the sheet, and a code band below it (and above it, with `top_code`),
+    outside the page."""
     h, w = page_gray.shape
     paper = np.full((int(h * 1.12), int(w * 1.06)), 255, np.uint8)
     small = cv2.resize(page_gray, (int(w * .96), int(h * .96)), interpolation=cv2.INTER_AREA)
     paper[40:40 + small.shape[0], 40:40 + small.shape[1]] = small
+    def band(text):
+        qr = cv2.QRCodeEncoder_create().encode(payload.format(text))
+        return cv2.resize(qr, (qr.shape[1] * 7, qr.shape[0] * 7), interpolation=cv2.INTER_NEAREST)
+
+    if top_code:
+        qr = band(top_code)
+        paper = np.vstack([np.full((qr.shape[0] + 40, paper.shape[1]), 255, np.uint8), paper])
+        paper[20:20 + qr.shape[0], 60:60 + qr.shape[1]] = qr
     if code:
-        qr = cv2.QRCodeEncoder_create().encode("PCT1:" + code)
-        qr = cv2.resize(qr, (qr.shape[1] * 7, qr.shape[0] * 7), interpolation=cv2.INTER_NEAREST)
+        qr = band(code)
         top = paper.shape[0] - qr.shape[0] - 30
         paper[top:top + qr.shape[0], 60:60 + qr.shape[1]] = qr
     return paper
@@ -94,7 +102,7 @@ def run(root, tmp_path, shots, detector=lambda image: []):
     return manifest, (pq.read_table(shard).to_pylist() if shard.exists() else [])
 
 
-CONSENT = {"consent_ref": "made-up-consent"}
+CONSENT = {"consent_ref": "made-up-consent", "people_check": {"result": "pass", "detector": "made-up"}}
 
 
 def test_scans_and_photos_give_the_right_lines_and_no_code_band(sources, tmp_path):
@@ -172,6 +180,34 @@ def test_consent_and_the_person_check_come_before_anything_else(sources, tmp_pat
         return ["face"]
 
     manifest, rows = run(root, tmp_path, [("phone", phone(sheet(page_a, "pageaaaa")), {}),
+                                          ("phone", phone(sheet(page_a, "pageaaaa"), seed=4),
+                                           {"consent_ref": "made-up-consent"}),
                                           ("phone", phone(sheet(page_a, "pageaaaa"), seed=5), CONSENT)], detector)
     assert rows == [] and len(seen) == 1
-    assert manifest["totals"]["captures_dropped"] == {"phone:no_consent": 1, "phone:person_or_face": 1}
+    assert manifest["totals"]["captures_dropped"] == {
+        "phone:no_consent": 1, "phone:no_intake_people_check": 1, "phone:person_or_face": 1}
+
+
+@pytest.mark.parametrize("quarter_turns", [0, 1, 2, 3])
+def test_a_sheet_with_two_equal_codes_is_read_however_it_is_turned(sources, quarter_turns):
+    _, loaded = sources
+    page_a = loaded.get("pageaaaa")[2]
+    shot = np.ascontiguousarray(np.rot90(phone(sheet(page_a, "pageaaaa", top_code="pageaaaa")), quarter_turns))
+    assert register.decode_code(shot) == ("pageaaaa", None)
+
+
+def test_two_different_codes_or_a_foreign_code_are_never_matched_by_picture(sources):
+    _, loaded = sources
+    page_a = loaded.get("pageaaaa")[2]
+    assert real.tie(scan(sheet(page_a, "pageaaaa", top_code="pagebbbb")), loaded)[1] == "conflicting_codes"
+    assert real.tie(scan(sheet(page_a, "pageaaaa", payload="OTHERSET-{}")), loaded)[1] == "code_of_another_set"
+
+
+def test_the_screen_before_printing_counts_lines_without_text(sources):
+    root, _ = sources
+    from experiments.pdf_line_pairs import screen
+
+    result = screen.screen(root / "clearance.json", root, FONTS)
+    assert result["totals"] == {"sources": 2, "pages": 2, "pages_with_lines": 2,
+                                "lines_accepted": len(SENTENCES) + len(OTHER)}
+    assert not any(s in json.dumps(result, ensure_ascii=False) for s in SENTENCES + OTHER)

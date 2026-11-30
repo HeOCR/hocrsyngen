@@ -5,9 +5,11 @@ python -m experiments.pdf_line_pairs.real --clearance clearance.json --pdf-dir D
 
 pages.json    {"schema": "pdf_line_pairs.pages.v1", "pages": [{"page_id", "source_id", "page"}]}, from the print kit.
 captures.json {"schema": "pdf_line_pairs.captures.v1", "captures": [{"file", "sha256", "kind": "scan" | "phone",
-              "consent_ref"}]}. A phone photo without a consent reference is not opened.
+              "consent_ref", "people_check": {"result": "pass", "detector"}}]}, written from intake's passed and
+              matched captures. A phone photo without a consent reference and intake's passed people check is not
+              opened.
 
-Order per capture: pinned digest, then the face and person check, then the page code (or image matching), then
+Order per capture: pinned digest, then a second face and person check (it can only add drops), then the page code (or image matching), then
 registration, planted checks and per-line judgement. Only line crops cut from the rectified page are written: no raw
 capture, nothing outside the source page, and so no pixel of the code band.
 """
@@ -77,7 +79,9 @@ def tie(image_bgr, sources: SourcePages):
     """(page_id, how, homography) for a capture, or (None, reason, None). A decoded code names the page; without one,
     one page must match the picture clearly better than every other."""
     seen = register.features(cv2.cvtColor(image_bgr, cv2.COLOR_BGR2GRAY))
-    code = register.decode_code(image_bgr)
+    code, refusal = register.decode_code(image_bgr)
+    if refusal:
+        return None, refusal, None
     if code is not None:
         if code not in sources.pages:
             return None, "code_of_another_set", None
@@ -145,6 +149,10 @@ def build_real(clearance_path, pdf_dir, pages_path, captures_path, capture_dir, 
             raise ValueError("a capture's kind is scan or phone")
         if item["kind"] == "phone" and not item.get("consent_ref"):
             drop("no_consent")                  # the file is not even read
+            continue
+        check = item.get("people_check") or {}
+        if item["kind"] == "phone" and not (check.get("result") == "pass" and check.get("detector")):
+            drop("no_intake_people_check")      # intake's own check is the gate; the one below only adds drops
             continue
         data = (Path(capture_dir) / item["file"]).read_bytes()
         if build.sha(data) != item["sha256"]:

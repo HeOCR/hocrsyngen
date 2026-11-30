@@ -25,18 +25,44 @@ THRESHOLDS = {
 }
 
 
-def decode_code(image_bgr) -> str | None:
-    """The page id in a `PCT1` code, if one can be read."""
+STRIP = .22         # the share of each side searched on its own for a code band
+
+
+def code_payloads(image_bgr) -> set[str]:
+    """Every code text readable in the picture. A sheet may carry the same code twice, and OpenCV then often reads
+    neither from the whole picture, so each side's strip is also searched on its own (a turned photo has its bands
+    at the sides)."""
+    height, width = image_bgr.shape[:2]
+    dy, dx = max(1, int(height * STRIP)), max(1, int(width * STRIP))
+    views = (image_bgr, image_bgr[:dy], image_bgr[-dy:], image_bgr[:, :dx], image_bgr[:, -dx:])
     detector = cv2.QRCodeDetector()
-    for scale in (1.0, .5, 2.0):
-        view = image_bgr if scale == 1.0 else cv2.resize(image_bgr, None, fx=scale, fy=scale)
-        if max(view.shape[:2]) > 6000:
-            continue
-        text, _, _ = detector.detectAndDecode(view)
-        match = CODE.match(text or "")
-        if match:
-            return match.group(1)
-    return None
+    found = set()
+    for view in views:
+        for scale in (1.0, .5, 2.0):
+            scaled = view if scale == 1.0 else cv2.resize(view, None, fx=scale, fy=scale)
+            if max(scaled.shape[:2]) > 6000 or min(scaled.shape[:2]) < 21:
+                continue
+            texts = {detector.detectAndDecode(scaled)[0]}
+            ok, many, _, _ = detector.detectAndDecodeMulti(scaled)
+            if ok:
+                texts.update(many)
+            texts.discard("")
+            if texts:
+                found |= texts
+                break
+    return found
+
+
+def decode_code(image_bgr) -> tuple[str | None, str | None]:
+    """(page id, None) from a `PCT1` code; (None, None) if no code is readable, so that image matching may try; or
+    (None, reason) when the picture must not be matched at all."""
+    payloads = code_payloads(image_bgr)
+    ids = {m.group(1) for m in map(CODE.match, payloads) if m}
+    if len(ids) > 1:
+        return None, "conflicting_codes"
+    if ids:
+        return ids.pop(), None
+    return (None, "code_of_another_set") if payloads else (None, None)
 
 
 def features(gray, edge=2000):
