@@ -53,8 +53,16 @@ python -m experiments.pdf_page_structure.fill --pool pool.json --pdf-dir DIR --o
 inset by 8% on every side, or the one the caller declares (`page_fill(page, area)`, for a made page held to its
 template's margins). Gaps are bridged only between content: down to `line_gap` (0.8 body sizes), across to
 `across_gap` (3 body sizes, never over 10% of the width). A short cell or stroked box with text counts at full width
-only up to 35% of the area's width. Figures have six decimals and are never rounded up. The code sets no pass mark.
-`structure.py`, and so every class, is unchanged by it; `page_tags.py` passes each page's `F` on and stops without it.
+only up to 35% of the area's width. Figures have six decimals and are never rounded up. For ranking, no page is passed or
+failed. **Made documents** are gated by `gate_document(pdf_bytes, declared_areas)`: every page needs `V >= 0.80` and
+`H >= 0.80` over the template's declared margins; one low or unreadable page rejects the whole document, and the lowest
+figures are returned. `structure.py`, and so every class, is unchanged; `page_tags.py` passes `V`, `H` and `F` on and
+stops without them.
+
+**Columns and the across bridge:** a gutter no wider than 3 body sizes and 10% of the area counts as filled, so an
+ordinary two-column page measures about as full across as a one-column page. A wider gutter counts as empty, all of it,
+and lowers `H` by its share of the width. No bridge reaches the area's edge, so one column beside an empty one measures
+about half.
 
 **Limits:** a script heuristic, not verified. Pictures, charts and drawn figures count as empty. Text in the layer
 that isn't seen (hidden, white, covered) counts. An empty box with a label beside it fills nothing beyond the label.

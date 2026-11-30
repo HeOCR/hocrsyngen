@@ -2,8 +2,9 @@
 
 python -m experiments.pdf_page_structure.fill --pool pool.json --pdf-dir DIR --out fill.json
 
-One measure for two uses: ranking pages of one class (page_fill with no area), and holding a made page to its
-template's declared margins (page_fill with `area`). The code here sets no pass mark. Nothing is rendered and no model
+One measure for two uses: ranking pages of one class (page_fill with no area; no page is passed or failed), and the
+gate on made documents (gate_document, with the template's declared margins): every page needs V >= GATE and
+H >= GATE, and one page below, or one that can't be read, rejects the whole document. Nothing is rendered and no model
 or recognizer is involved. The output is numbers only.
 
 The text area is the one the caller declares or, with none, the page's visible box inset by the same share of its width
@@ -46,6 +47,7 @@ CONSTANTS = {
     "cell_lines": 4.0,      # a taller cell or box than this many body sizes x 1.2 counts only through its text
     "field_share": .35,     # FIELD_SHARE: a wider cell or box counts only through its text and blanks
 }
+GATE = .80                  # made documents only: the least V, and the least H, any page may have
 
 
 def labelled_blanks(across, used, tables, pieces):
@@ -166,6 +168,28 @@ def page_fill(page, area=None) -> dict:
     items += [f for f in fields if f[2] - f[0] <= widest]
     items += labelled_blanks(across, used, tables, pieces)
     return measure_boxes(items, area, CONSTANTS["line_gap"] * body, CONSTANTS["across_gap"] * body)
+
+
+def gate_document(data: bytes, areas) -> dict:
+    """The made-document gate. `areas` is the template's declared text area (left, bottom, right, top in points), one
+    for every page or a list with one per page; there is no default. Returns each page's figures, the lowest V and H,
+    and `rejected`."""
+    if not areas:
+        raise ValueError("the gate needs the template's declared text area")
+    with pdfium.PdfDocument(data) as doc:
+        count = len(doc)
+    per_page = list(areas) if isinstance(areas[0], (list, tuple)) else [areas] * count
+    if len(per_page) != count or not all(len(a) == 4 and a[2] > a[0] and a[3] > a[1] for a in per_page):
+        raise ValueError("one declared area (left, bottom, right, top) is needed for every page")
+    pages = []
+    for number, area in enumerate(per_page, 1):
+        with pdfium.PdfDocument(data) as doc:
+            figures = page_fill(doc[number - 1], area)
+        passes = "unreadable" not in figures and figures["V"] >= GATE and figures["H"] >= GATE
+        pages.append({"page": number, **figures, "passes": passes})
+    read = [p for p in pages if "unreadable" not in p]
+    return {"gate": GATE, "pages": pages, "rejected": not pages or not all(p["passes"] for p in pages),
+            "lowest_V": min((p["V"] for p in read), default=None), "lowest_H": min((p["H"] for p in read), default=None)}
 
 
 def measure(pool_path, pdf_dir) -> dict:

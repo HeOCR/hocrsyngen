@@ -1,5 +1,5 @@
 """structure.py's and fill.py's results, written as the page list a draw script reads. Nothing is judged here: class
-names are changed and each page's fill figure F is passed on.
+names are changed and each page's fill figures V, H and F are passed on.
 
 python -m experiments.pdf_page_structure.page_tags --structure structure.json --fill fill.json \
     --frame frame.json --out tags.json
@@ -48,10 +48,10 @@ def page_tags(structure: dict, fill: dict, frame: dict) -> dict:
         tags = [new for old, new in NAMES.items() if page[old]]
         if bool(tags) == bool(page["plain_prose"]):
             raise ValueError(f"plain and the other classes disagree: {sha[:12]} page {number}")
-        amount = filled.get((sha, number), {}).get("F")
-        if type(amount) not in (int, float) or not 0 <= amount <= 1:
-            raise ValueError(f"no fill figure for a frame page: {sha[:12]} page {number}")
-        out.append({"sha256": sha, "page": number, "tags": tags, "F": amount})
+        amounts = {k: filled.get((sha, number), {}).get(k) for k in ("V", "H", "F")}
+        if not all(type(v) in (int, float) and 0 <= v <= 1 for v in amounts.values()):
+            raise ValueError(f"no fill figures for a frame page: {sha[:12]} page {number}")
+        out.append({"sha256": sha, "page": number, "tags": tags, **amounts})
     return {"schema": SCHEMA, "tagger_sha256": code["pdf_page_structure/structure.py"],
             "fill_sha256": fill["code"]["pdf_page_structure/fill.py"], "pages": out}
 

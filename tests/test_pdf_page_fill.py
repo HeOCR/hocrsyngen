@@ -102,6 +102,66 @@ def test_a_full_width_one_column_table_with_a_word_in_each_wide_cell_fails():
     assert not _passes(got) and got["H"] < .2, got
 
 
+def test_a_sparse_wide_table_fails():
+    """Two half-width columns with one short word at the right of every cell."""
+    def draw(p):
+        ys = [TOP - 30 * i for i in range(int((TOP - BOTTOM) // 30) + 1)]
+        for y in ys:
+            p.line(LEFT, y, RIGHT, y)
+        for x in (LEFT, LEFT + WIDE / 2, RIGHT):
+            p.line(x, ys[-1], x, ys[0])
+        for y in ys[1:]:
+            for x in (LEFT + WIDE / 2 - 4, RIGHT - 4):
+                say(p, x, y + 11, WORDS[int(y) % len(WORDS)])
+    got = _page(draw)
+    assert structure.page_structure(pdfium.PdfDocument(_bytes(draw))[0])["ruled_tables"] == 1    # it is a table
+    assert not _passes(got) and got["H"] < .3, got
+
+
+def test_a_height_covered_only_by_a_bridge_takes_the_lower_neighbour():
+    """Short lines set closely, alternately at the left and the right edge: never both widths at one height."""
+    def draw(p):
+        y, i = TOP - 9, 0
+        while y >= BOTTOM + 3:
+            _line(p, *((RIGHT, RIGHT - .45 * WIDE) if i % 2 else (LEFT + .45 * WIDE, LEFT)), y)
+            y, i = y - 15, i + 1
+    got = _page(draw)
+    assert not _passes(got) and got["H"] < .47, got
+    boxes = [(0, 60, 40, 70), (55, 45, 100, 55)]
+    assert fill.measure_boxes(boxes, (0, 0, 100, 100), 5, 0)["H"] == pytest.approx((10 * .4 + 10 * .45 + 5 * .4) / 25)
+
+
+def _document(*draws, crop=None):
+    pdfmetrics.registerFont(TTFont("S", str(FACE)))
+    data = io.BytesIO()
+    page = canvas.Canvas(data, pagesize=(W, H))
+    for draw in draws:
+        page.setFont("S", 11)
+        draw(page)
+        page.showPage()
+    page.save()
+    return data.getvalue()
+
+
+def test_the_gate_rejects_a_whole_document_for_one_low_page():
+    area = (LEFT, BOTTOM, RIGHT, TOP)
+    good = fill.gate_document(_document(_block, _block), area)
+    assert not good["rejected"] and all(p["passes"] for p in good["pages"]) and good["gate"] == .80, good
+    for low in (lambda p: _block(p, bottom=(TOP + BOTTOM) / 2),          # half empty: V
+                lambda p: _block(p, left=W / 2 + 6),                      # one column of two: H
+                lambda p: p.line(LEFT, 100, RIGHT, 100)):                 # unreadable
+        got = fill.gate_document(_document(_block, low, _block), area)
+        assert got["rejected"] and [p["passes"] for p in got["pages"]] == [True, False, True], got
+    assert got["lowest_V"] > .95                                           # lowest figures come from readable pages
+    # the declared margins decide, not the content: the same pages held to a wider declared area fail
+    narrow = lambda p: _block(p, left=LEFT + 60, right=RIGHT - 60)
+    assert fill.gate_document(_document(narrow), area)["rejected"]
+    assert not fill.gate_document(_document(narrow), [(LEFT + 60, BOTTOM, RIGHT - 60, TOP)])["rejected"]
+    for areas in (None, [], [area, area], (RIGHT, BOTTOM, LEFT, TOP)):
+        with pytest.raises(ValueError):
+            fill.gate_document(_document(_block), areas)
+
+
 def _table(p, high, columns=4):
     xs = [LEFT + WIDE * i / columns for i in range(columns + 1)]
     ys = [TOP - high * i for i in range(int((TOP - BOTTOM) // high) + 1)]
@@ -196,7 +256,8 @@ def test_a_pool_run_gives_numbers_only_and_the_tag_list_carries_f(tmp_path):
     page_tags.main(["--structure", str(tmp_path / "structure.json"), "--fill", str(tmp_path / "fill.json"),
                     "--frame", str(tmp_path / "frame.json"), "--out", str(tmp_path / "tags.json")])
     tags = json.loads((tmp_path / "tags.json").read_text())
-    assert tags["pages"] == [{"sha256": sha, "page": 1, "tags": [], "F": got["pages"][0]["F"]}]
+    figures = {k: got["pages"][0][k] for k in ("V", "H", "F")}
+    assert tags["pages"] == [{"sha256": sha, "page": 1, "tags": [], **figures}]
     assert tags["fill_sha256"] == got["code"]["pdf_page_structure/fill.py"]
     classes = json.loads((tmp_path / "structure.json").read_text())
     frame = {"documents": [{"sha256": sha, "pages": [1]}]}
