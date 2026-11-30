@@ -110,6 +110,8 @@ def test_a_font_that_draws_another_letter_rejects_the_document(tmp_path, pair):
     # the layer says SENTENCES; the page draws each letter of the pair as the other one
     got, _, document = _check(_pdf(_lines, swapped, "S" + pair[0]))
     assert got == [] and "glyph_disagrees_with_layer" in document["rejected"], document
+    report = build.character_map_report({"d": document})
+    assert report["documents_rejected"] == 1 and report["rejected_documents_fonts"]["d"] and report["share_dropped"] == 1
 
 
 def test_misplaced_final_letters_mark_a_reversed_layer():
@@ -142,7 +144,8 @@ def test_clearance_is_enforced_and_rows_name_their_source(tmp_path):
     import pyarrow.parquet as pq
 
     rows = pq.read_table(tmp_path / "out/public/train-00000.parquet").to_pylist()
-    assert manifest["builder"]["recognizer"] is None and len(rows) == 2 * len(SENTENCES)
+    assert manifest["builder"]["ocr_model_or_learned_recognizer"] is None and len(rows) == 2 * len(SENTENCES)
+    assert manifest["character_map_check"]["documents_rejected"] == 0
     for row in rows:
         assert row["source_pdf_sha256"] == entry["sha256"] and row["source_url"] == "madeup:a"
         assert row["text"] in SENTENCES and row["ocr_text"] is None and "private-tag" not in row["tags"]

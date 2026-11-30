@@ -1,8 +1,8 @@
-"""A local face and person check that runs on a capture before anything else looks at it. Any hit drops the capture.
+"""An optional second face and person check. It is not the gate (intake's check is); it can only add drops.
 
-The default uses only detectors that ship inside OpenCV (Haar cascades for faces, the HOG pedestrian detector). They
-are weak: they miss turned, small and partly hidden people, and can fire on page content. A stronger local detector
-can be passed in as any callable `image_bgr -> list of hit names`.
+It uses only detectors that ship inside OpenCV (Haar cascades for faces, the HOG pedestrian detector). They
+are weak: they miss turned, small and partly hidden people, and can fire on page content. Their
+recall hasn't been measured.
 """
 from __future__ import annotations
 

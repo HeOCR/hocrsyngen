@@ -18,12 +18,12 @@ from . import build, glyphs
 def screen(clearance_path, pdf_dir, reference_fonts) -> dict:
     clearance = build.load_clearance(clearance_path)
     refs = glyphs.references(str(reference_fonts))
-    sources = {}
+    sources, documents = {}, {}
     for entry in clearance["files"]:
         data = (Path(pdf_dir) / entry["file"]).read_bytes()
         if build.sha(data) != entry["sha256"]:
             raise ValueError(f"{entry['source_id']}: the file differs from its cleared sha256")
-        pages, document = [], {}
+        pages, document = [], documents.setdefault(entry["source_id"], {})
         build.verified_lines(data, refs, set(entry.get("pages_excluded", [])), None, Counter(), pages, document)
         sources[entry["source_id"]] = {
             "sha256": entry["sha256"], "rejected": document.get("rejected", []),
@@ -36,7 +36,7 @@ def screen(clearance_path, pdf_dir, reference_fonts) -> dict:
             "totals": {"sources": len(sources), "pages": len(every),
                        "pages_with_lines": sum(p["lines_accepted"] > 0 for p in every),
                        "lines_accepted": sum(p["lines_accepted"] for p in every)},
-            "sources": sources}
+            "character_map_check": build.character_map_report(documents), "sources": sources}
 
 
 def main(argv=None):

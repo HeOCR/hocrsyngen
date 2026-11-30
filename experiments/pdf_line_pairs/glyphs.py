@@ -1,12 +1,14 @@
 """Does each drawn glyph look like the character the text layer says it is?
 
 For every (font, character) pair a document uses, the drawn ink is compared with that character and every other in a
-set of open reference faces: the shape, and where it sits against the baseline and the type size. It is a check of
-the document's character map, not a reading of its lines: it never looks at a line's meaning and its verdict is per
-pair. Only letters and digits are compared; punctuation is counted as untested.
+set of pinned reference faces: the shape, and where it sits against the baseline and the type size. It is a template
+comparison of single glyphs, a simple classifier used to accept the PDF's character map as truth. It sees only the
+source PDF's own render, never a capture, and reads no line. Only letters and digits are compared; punctuation isn't.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 from collections import defaultdict
 from functools import lru_cache
 from pathlib import Path
@@ -19,9 +21,8 @@ DIGITS = "0123456789"
 LATIN = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 ALPHABET = HEBREW + DIGITS + LATIN
 SIDE, EM_PX, SAMPLES = 32, 96, 12
-# printed text faces only: a handwriting or display face among the references would let almost any shape pass
-REFERENCE_FACES = ("Alef", "Arimo", "Assistant", "BonaNova", "Cardo", "Cousine", "DavidLibre", "FrankRuhlLibre",
-                   "Heebo", "IBMPlexSansHebrew", "MiriamLibre", "NotoSansHebrew", "NotoSerifHebrew", "Rubik", "Tinos")
+# The reference faces, pinned: printed text faces only (a handwriting or display face would let almost any shape pass).
+PINS = json.loads((Path(__file__).parent / "reference_faces.json").read_text())
 # a pair fails when another character explains its ink better by more than MARGIN, or nothing like the claimed
 # character looks like it (below FLOOR). Set on made-up pages; fixed before any real batch.
 MARGIN, FLOOR = 0.10, 0.45
@@ -97,8 +98,12 @@ def references(font_dir: str) -> References:
 
 
 def reference_files(font_dir) -> list[Path]:
-    return sorted(p for p in Path(font_dir).rglob("*") if p.suffix.lower() in (".ttf", ".otf")
-                  and p.name.startswith(REFERENCE_FACES) and "Italic" not in p.name)
+    """Exactly the pinned faces, each matching its pin; anything missing or different stops."""
+    found = {p.name: p for p in Path(font_dir).rglob("*") if p.name in PINS}
+    wrong = [n for n in PINS if n not in found or hashlib.sha256(found[n].read_bytes()).hexdigest() != PINS[n]]
+    if wrong:
+        raise ValueError(f"reference faces missing or different from their pins: {sorted(wrong)}")
+    return [found[n] for n in sorted(PINS)]
 
 
 def pair_verdicts(samples: dict, refs: References) -> dict:

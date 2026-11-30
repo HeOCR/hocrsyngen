@@ -11,11 +11,12 @@ import re
 import cv2
 import numpy as np
 
-CODE = re.compile(r"^PCT1[:|\- ]([A-Za-z0-9]{4,32})$")
+CODE = re.compile(r"PCT1-[2-9A-HJ-NP-Z]{6}")      # the printed page id is the whole code text
+# a short upper-case mark, a dash and an id: the form capture campaigns print. A document's own web-address code isn't one
+SET_CODE = re.compile(r"[A-Z][A-Z0-9]{1,5}-[A-Z0-9]{4,8}")
 # Set on made-up pages; to be fixed, with the first pilot, before any real batch is processed.
 THRESHOLDS = {
     "min_inliers": 25,          # feature matches that fit one homography
-    "match_margin": 2.0,        # without a code, the best page needs this many times the next page's inliers
     "line_agreement": 0.55,     # normalised correlation of the line's ink with the render's
     "tile_agreement": 0.30,     # and of every inked stretch of it, each about two line heights long
     "max_shift": 0.30,          # local shift searched, as a share of the line height (under half a line pitch)
@@ -53,16 +54,14 @@ def code_payloads(image_bgr) -> set[str]:
     return found
 
 
-def decode_code(image_bgr) -> tuple[str | None, str | None]:
-    """(page id, None) from a `PCT1` code; (None, None) if no code is readable, so that image matching may try; or
-    (None, reason) when the picture must not be matched at all."""
-    payloads = code_payloads(image_bgr)
-    ids = {m.group(1) for m in map(CODE.match, payloads) if m}
-    if len(ids) > 1:
-        return None, "conflicting_codes"
-    if ids:
-        return ids.pop(), None
-    return (None, "code_of_another_set") if payloads else (None, None)
+def check_codes(payloads: set[str], page_id: str) -> str | None:
+    """Why a capture that intake tied to `page_id` must not be used, if its readable codes say so."""
+    if any(SET_CODE.fullmatch(t) and not t.startswith("PCT1-") for t in payloads):
+        return "another_set_code"
+    ours = {t for t in payloads if CODE.fullmatch(t)}
+    if ours - {page_id}:
+        return "code_disagrees_with_intake"
+    return None
 
 
 def features(gray, edge=2000):

@@ -1,17 +1,15 @@
 """Real scans and phone photos of printed pages -> line pairs, with the source PDF's text layer as truth.
 
-python -m experiments.pdf_line_pairs.real --clearance clearance.json --pdf-dir DIR --pages pages.json
-    --captures captures.json --capture-dir DIR --reference-fonts DIR --out OUT [--tags tags.json]
+python -m experiments.pdf_line_pairs.real --clearance clearance.json --pdf-dir DIR --records print-record.json [...]
+    --intake-dir INTAKE_OUTPUT --accepted-intake-sha256 H --accepted-people-sha256 H
+    --reference-fonts DIR --out OUT [--tags tags.json] [--extra-people-check]
 
-pages.json    {"schema": "pdf_line_pairs.pages.v1", "pages": [{"page_id", "source_id", "page"}]}, from the print kit.
-captures.json {"schema": "pdf_line_pairs.captures.v1", "captures": [{"file", "sha256", "kind": "scan" | "phone",
-              "consent_ref", "people_check": {"result": "pass", "detector"}}]}, written from intake's passed and
-              matched captures. A phone photo without a consent reference and intake's passed people check is not
-              opened.
-
-Order per capture: pinned digest, then a second face and person check (it can only add drops), then the page code (or image matching), then
-registration, planted checks and per-line judgement. Only line crops cut from the rectified page are written: no raw
-capture, nothing outside the source page, and so no pixel of the code band.
+The only captures read are those an accepted intake run kept (intake.py here). Each is used only for the page intake
+tied it to. Order per capture: pinned digest; optionally a second face and person check (it can only add drops); its
+readable codes must not name another page or another set; registration to that page's render; four planted wrong
+alignments (another page, one line down, half turn, mirrored), which must keep nothing wrong; per-line judgement by
+image agreement. Only line crops cut from the rectified page are written: no raw capture, nothing outside the source
+page, and so no pixel of the code band. No OCR model or learned recognizer reads any line.
 """
 from __future__ import annotations
 
@@ -19,6 +17,8 @@ import argparse
 import gzip
 import io
 import json
+import subprocess
+import tempfile
 from collections import Counter
 from pathlib import Path
 
@@ -26,21 +26,27 @@ import cv2
 import numpy as np
 from PIL import Image, ImageOps
 
-from . import build, glyphs, people, register
+from . import build, glyphs, intake, people, register
 
-PAGES, CAPTURES = "pdf_line_pairs.pages.v1", "pdf_line_pairs.captures.v1"
-KINDS = {"scan": "real_scan", "phone": "real_phone"}
-
-
-def _load(path, schema, key):
-    data = json.loads(Path(path).read_text(encoding="utf-8"))
-    if data.get("schema") != schema or not data.get(key):
-        raise ValueError(f"expected a {schema} file")
-    return data[key]
+WRONG_PAGES = 2      # other printed pages each capture is tested against, same document first
 
 
-def _open(data: bytes):
+def _heic_as_png(data: bytes, suffix: str) -> bytes:
+    """Pillow can't read HEIC, so macOS's own converter does it, through a private temporary folder that is removed."""
+    with tempfile.TemporaryDirectory(prefix="pdf-lines-heic-") as folder:
+        source, target = Path(folder) / f"capture{suffix}", Path(folder) / "capture.png"
+        source.write_bytes(data)
+        done = subprocess.run(["/usr/bin/sips", "-s", "format", "png", str(source), "--out", str(target)],
+                              capture_output=True, timeout=120)
+        if done.returncode or not target.is_file():
+            raise ValueError("a HEIC capture could not be converted")
+        return target.read_bytes()
+
+
+def _open(data: bytes, suffix: str):
     """Upright BGR pixels."""
+    if suffix in (".heic", ".heif"):
+        data = _heic_as_png(data, suffix)
     image = ImageOps.exif_transpose(Image.open(io.BytesIO(data))).convert("RGB")
     return cv2.cvtColor(np.asarray(image), cv2.COLOR_RGB2BGR)
 
@@ -75,34 +81,6 @@ class SourcePages:
         return page, self.entries[page["source_id"]], found[0], found[1], self.cache[page_id]
 
 
-def tie(image_bgr, sources: SourcePages):
-    """(page_id, how, homography) for a capture, or (None, reason, None). A decoded code names the page; without one,
-    one page must match the picture clearly better than every other."""
-    seen = register.features(cv2.cvtColor(image_bgr, cv2.COLOR_BGR2GRAY))
-    code, refusal = register.decode_code(image_bgr)
-    if refusal:
-        return None, refusal, None
-    if code is not None:
-        if code not in sources.pages:
-            return None, "code_of_another_set", None
-        candidates = [code]
-    else:
-        candidates = sorted(sources.pages)
-    scored = []
-    for page_id in candidates:
-        found = sources.get(page_id)
-        if found is None:
-            continue
-        matrix, inliers = register.homography(seen, found[4])
-        scored.append((inliers, page_id, matrix))
-    scored.sort(key=lambda x: -x[0])
-    if not scored or scored[0][0] < register.THRESHOLDS["min_inliers"]:
-        return None, "no_registration", None
-    if code is None and len(scored) > 1 and scored[0][0] < register.THRESHOLDS["match_margin"] * scored[1][0]:
-        return None, "ambiguous_page", None
-    return scored[0][1], "code" if code else "image_match", scored[0][2]
-
-
 def align(image_bgr, matrix, page_gray, boxes):
     """(rectified grey page, scale, [(crop box or None, reason, measures)]) for one alignment."""
     scale = register.output_scale(matrix, page_gray.shape)
@@ -127,51 +105,81 @@ def planted_survivors(image_bgr, matrix, page_gray, boxes) -> dict:
     return out
 
 
-def build_real(clearance_path, pdf_dir, pages_path, captures_path, capture_dir, reference_fonts, out, tags=None,
-               detector=None) -> dict:
+def _right(box, text, true_lines, true_shape, other_shape) -> bool:
+    """Whether another page's line says the same thing at the same place as a line of the true page, as a running
+    head does. Keeping it would not be a wrong label."""
+    sx, sy = true_shape[1] / other_shape[1], true_shape[0] / other_shape[0]
+    x0, y0, x1, y1 = box[0] * sx, box[1] * sy, box[2] * sx, box[3] * sy
+    return any(line.text == text and min(x1, b[2]) > max(x0, b[0]) and min(y1, b[3]) > max(y0, b[1])
+               for line, b in true_lines)
+
+
+def wrong_page_survivors(image_bgr, seen, matrix, page_id, sources) -> int | None:
+    """How many wrong labels this capture would get from other printed pages: each is tried under its own best
+    registration, if there is one, and under the true page's. None if there is no other page to try."""
+    _, _, true_gray, true_lines, _ = sources.get(page_id)
+    mine = sources.pages[page_id]["source_id"]
+    others = sorted((p for p in sources.pages if p != page_id),
+                    key=lambda p: (sources.pages[p]["source_id"] != mine, p))
+    survivors, tried = 0, 0
+    for other in others:
+        found = sources.get(other)
+        if found is None or not found[3]:
+            continue
+        _, _, gray, lines, features = found
+        scaled = np.diag([gray.shape[1] / true_gray.shape[1], gray.shape[0] / true_gray.shape[0], 1.0]) @ matrix
+        own, inliers = register.homography(seen, features)
+        trials = [scaled] + ([own] if own is not None and inliers >= register.THRESHOLDS["min_inliers"] else [])
+        wrong = [(line.text, box) for line, box in lines
+                 if not _right(box, line.text, true_lines, true_gray.shape, gray.shape)]
+        for trial in trials:
+            verdicts = align(image_bgr, trial, gray, [box for _, box in wrong])[2] if wrong else []
+            survivors = max(survivors, sum(v[0] is not None for v in verdicts))
+        tried += bool(wrong)
+        if tried == WRONG_PAGES:
+            break
+    return survivors if tried else None
+
+
+def build_real(clearance_path, pdf_dir, record_paths, intake_dir, accepted, reference_fonts, out, tags=None,
+               extra_detector=None, allow_dry_run=False) -> dict:
     clearance = build.load_clearance(clearance_path)
-    pages = _load(pages_path, PAGES, "pages")
-    captures = _load(captures_path, CAPTURES, "captures")
-    detector = detector or people.OpenCvPeople()
+    pages, digests = intake.print_pages(record_paths, clearance, allow_dry_run)
+    captures, record_sha = intake.kept_captures(intake_dir, {p["page_id"] for p in pages}, digests, accepted)
     out = Path(out)
     out.mkdir(parents=True)
     sources = SourcePages(clearance, pdf_dir, glyphs.references(str(reference_fonts)), pages)
     rows, reports, drops = {"public": [], "internal": []}, [], Counter()
     for item in captures:
-        report = {"capture_sha256": item.get("sha256"), "kind": item.get("kind")}
+        report = {"capture_sha256": item.sha256, "kind": item.kind, "page_id": item.page_id,
+                  "intake_match_method": item.match_method}
         reports.append(report)
 
         def drop(reason):
             report["dropped"] = reason
-            drops[f"{item.get('kind')}:{reason}"] += 1
+            drops[f"{item.kind}:{reason}"] += 1
 
-        if item.get("kind") not in KINDS:
-            raise ValueError("a capture's kind is scan or phone")
-        if item["kind"] == "phone" and not item.get("consent_ref"):
-            drop("no_consent")                  # the file is not even read
-            continue
-        check = item.get("people_check") or {}
-        if item["kind"] == "phone" and not (check.get("result") == "pass" and check.get("detector")):
-            drop("no_intake_people_check")      # intake's own check is the gate; the one below only adds drops
-            continue
-        data = (Path(capture_dir) / item["file"]).read_bytes()
-        if build.sha(data) != item["sha256"]:
-            raise ValueError("a capture differs from its pinned sha256")
-        image = _open(data)
-        hits = detector(image)
+        image = _open(item.read(), item.path.suffix)
+        hits = extra_detector(image) if extra_detector else []
         if hits:
-            drop("person_or_face")
+            drop("extra_people_check")
             report["detector_hits"] = hits
             continue
-        page_id, how, matrix = tie(image, sources)
-        if page_id is None:
-            drop(how)
+        refusal = register.check_codes(register.code_payloads(image), item.page_id)
+        if refusal:
+            drop(refusal)
             continue
-        page, entry, page_gray, lines, _ = sources.get(page_id)
-        report.update(page_id=page_id, tied_by=how, lines_on_page=len(lines))
-        if not lines:
+        found = sources.get(item.page_id)
+        if found is None or not found[3]:
             drop("no_accepted_lines_on_source_page")
             continue
+        page, entry, page_gray, lines, page_features = found
+        seen = register.features(cv2.cvtColor(image, cv2.COLOR_BGR2GRAY))
+        matrix, inliers = register.homography(seen, page_features)
+        if matrix is None or inliers < register.THRESHOLDS["min_inliers"]:
+            drop("no_registration")
+            continue
+        report.update(lines_on_page=len(lines), inliers=inliers)
         boxes = [box for _, box in lines]
         rectified, scale, verdicts = align(image, matrix, page_gray, boxes)
         kept = sum(v[0] is not None for v in verdicts)
@@ -179,8 +187,13 @@ def build_real(clearance_path, pdf_dir, pages_path, captures_path, capture_dir, 
         if not kept:
             drop("no_line_agrees")
             continue
-        report["planted_survivors"] = planted_survivors(image, matrix, page_gray, boxes)
-        if any(report["planted_survivors"].values()):
+        planted = planted_survivors(image, matrix, page_gray, boxes)
+        planted["wrong_page"] = wrong_page_survivors(image, seen, matrix, item.page_id, sources)
+        report["planted_survivors"] = planted
+        if planted["wrong_page"] is None:
+            drop("wrong_page_check_impossible")
+            continue
+        if any(planted.values()):
             drop("planted_check_survived")      # a wrong alignment passed here: trust nothing from this capture
             continue
         report["lines_kept"] = kept
@@ -191,11 +204,12 @@ def build_real(clearance_path, pdf_dir, pages_path, captures_path, capture_dir, 
             encoded = io.BytesIO()
             Image.fromarray(rectified[crop[1]:crop[3], crop[0]:crop[2]]).save(encoded, "PNG")
             png = encoded.getvalue()
-            variant = KINDS[item["kind"]]
-            ident = f"{entry['source_id']}/p{page['page']:04d}/l{index:03d}/{variant}/{item['sha256'][:12]}"
+            variant = intake.KINDS[item.kind]
+            ident = f"{entry['source_id']}/p{page['page']:04d}/l{index:03d}/{variant}/{item.sha256[:12]}"
             row = build.make_row(ident, png, line, box, entry, page["page"], variant, variant, {
-                "capture_sha256": item["sha256"], "page_id": page_id, "tied_by": how, "scale": round(scale, 4),
-                "homography": [round(float(v), 8) for v in matrix.ravel()], "line": measures})
+                "capture_sha256": item.sha256, "page_id": item.page_id, "intake_match_method": item.match_method,
+                "scale": round(scale, 4), "homography": [round(float(v), 8) for v in matrix.ravel()],
+                "line": measures})
             rows["public" if public else "internal"].append(row)
     shards = {}
     for part, part_rows in rows.items():
@@ -206,11 +220,11 @@ def build_real(clearance_path, pdf_dir, pages_path, captures_path, capture_dir, 
     manifest = {
         "schema": "pdf_line_pairs.real_manifest.v1",
         "clearance": {"receipt": clearance["receipt"], "sha256": build.sha(Path(clearance_path).read_bytes())},
-        "inputs": {"pages_sha256": build.sha(Path(pages_path).read_bytes()),
-                   "captures_sha256": build.sha(Path(captures_path).read_bytes())},
-        "builder": {**build.builder_pins(reference_fonts), "detector": getattr(detector, "name", "caller-supplied"),
-                    "registration_thresholds": register.THRESHOLDS},
-        "documents": sources.documents,
+        "inputs": {"intake_record_sha256": record_sha, "accepted_intake": accepted,
+                   "print_records_sha256": sorted(digests)},
+        "builder": {**build.builder_pins(reference_fonts), "registration_thresholds": register.THRESHOLDS,
+                    "extra_people_check": getattr(extra_detector, "name", "caller-supplied") if extra_detector else None},
+        "documents": sources.documents, "character_map_check": build.character_map_report(sources.documents),
         "totals": {"captures": len(captures), "captures_dropped": dict(drops),
                    "captures_used": sum("lines_kept" in r for r in reports),
                    "line_drops": dict(sum((Counter(r.get("line_drops", {})) for r in reports), Counter())),
@@ -223,12 +237,19 @@ def build_real(clearance_path, pdf_dir, pages_path, captures_path, capture_dir, 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("clearance", "pdf-dir", "pages", "captures", "capture-dir", "reference-fonts", "out"):
+    for name in ("clearance", "pdf-dir", "intake-dir", "reference-fonts", "out"):
         parser.add_argument("--" + name, type=Path, required=True)
+    parser.add_argument("--records", type=Path, nargs="+", required=True)
+    parser.add_argument("--accepted-intake-sha256", required=True)
+    parser.add_argument("--accepted-people-sha256", required=True)
     parser.add_argument("--tags", type=Path)
+    parser.add_argument("--extra-people-check", action="store_true",
+                        help="also run OpenCV's weak detectors (recall unmeasured); they can only add drops")
     a = parser.parse_args(argv)
-    manifest = build_real(a.clearance, a.pdf_dir, a.pages, a.captures, a.capture_dir, a.reference_fonts, a.out,
-                          json.loads(a.tags.read_text()) if a.tags else None)
+    accepted = {"script_sha256": a.accepted_intake_sha256, "people_script_sha256": a.accepted_people_sha256}
+    manifest = build_real(a.clearance, a.pdf_dir, a.records, a.intake_dir, accepted, a.reference_fonts, a.out,
+                          json.loads(a.tags.read_text()) if a.tags else None,
+                          people.OpenCvPeople() if a.extra_people_check else None)
     print(json.dumps(manifest["totals"], indent=1))
 
 

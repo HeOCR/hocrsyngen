@@ -62,11 +62,25 @@ def load_clearance(path: Path) -> dict:
     return data
 
 
+def character_map_report(documents: dict) -> dict:
+    """What the glyph-shape check cost: documents rejected and lines dropped by it, with the failing fonts' names."""
+    rejected = {k: sorted({p["font"] for p in d.get("pairs_failed", [])}) for k, d in documents.items()
+                if "glyph_disagrees_with_layer" in d.get("rejected", [])}
+    dropped = sum(d.get("glyph_check_lines_dropped", 0) for d in documents.values())
+    candidates = sum(d.get("lines_after_geometry", 0) for d in documents.values())
+    by_font = sum((Counter(d.get("glyph_check_lines_dropped_by_font", {})) for d in documents.values()), Counter())
+    return {"documents": len(documents), "documents_rejected": len(rejected), "rejected_documents_fonts": rejected,
+            "lines_reaching_the_check": candidates, "lines_dropped": dropped,
+            "share_dropped": round(dropped / candidates, 4) if candidates else None,
+            "lines_dropped_by_font": dict(by_font), "punctuation_checked": False}
+
+
 def builder_pins(reference_fonts) -> dict:
     here = Path(__file__).parent
     commit = subprocess.run(["git", "-C", str(here), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
     return {"commit": commit, "code": {p.name: sha(p.read_bytes()) for p in sorted(here.glob("*.py"))},
-            "recognizer": None,
+            "ocr_model_or_learned_recognizer": None,
+            "character_map_check": "glyph-shape template comparison on the source render only",
             "reference_fonts": {p.name: sha(p.read_bytes()) for p in glyphs.reference_files(reference_fonts)},
             "thresholds": {"glyph_margin": glyphs.MARGIN, "glyph_floor": glyphs.FLOOR,
                            "glyph_sure_uses": glyphs.SURE_USES, "final_error_share": verify.FINAL_ERROR_SHARE,
@@ -118,7 +132,16 @@ def verified_lines(pdf: bytes, refs, excluded, max_pages, stats: Counter, pages_
     if verify.finals_fail(wrong, words):
         reasons.append("final_letters_misplaced")
     before = sum(len(kept) for _, _, kept, _ in staged)
-    document.update(pairs_tested=len(verdicts), pairs_failed=[{"font": f, "char": c, **v} for (f, c), v in failed.items()],
+    by_font = Counter()
+    for _, _, kept, _ in staged:
+        for line, _ in kept:
+            pairs = {(c.font, c.text) for c in line.ink}
+            if "glyph_disagrees_with_layer" in reasons:
+                by_font.update([",".join(sorted({f for f, _ in failed}))])
+            elif not reasons and pairs & set(failed):
+                by_font.update([",".join(sorted({f for f, _ in pairs & set(failed)}))])
+    document.update(glyph_check_lines_dropped=sum(by_font.values()), glyph_check_lines_dropped_by_font=dict(by_font),
+                    pairs_tested=len(verdicts), pairs_failed=[{"font": f, "char": c, **v} for (f, c), v in failed.items()],
                     final_letter_errors=wrong, hebrew_words=words, rejected=reasons, lines_after_geometry=before)
     out = []
     for number, image, kept, report in staged:
@@ -226,7 +249,7 @@ def build(clearance_path, pdf_dir, out, reference_fonts, calibration=None, varia
         "variants": list(variants),
         "builder": {**builder_pins(reference_fonts), "capture_code": capture.code_pins(),
                     "phone_fits": {k: v[2] for k, v in fits.items()}},
-        "documents": documents,
+        "documents": documents, "character_map_check": character_map_report(documents),
         "totals": {"pages": len(pages_all), "pages_refused": dict(Counter(p["refused"] for p in pages_all if "refused" in p)),
                    "lines_found": sum(p["lines_found"] for p in pages_all),
                    "lines_kept": sum(p["lines_kept"] for p in pages_all), "line_drops": dict(+drops),
