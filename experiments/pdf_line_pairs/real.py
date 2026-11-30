@@ -66,10 +66,12 @@ class SourcePages:
             if build.sha(data) != entry["sha256"]:
                 raise ValueError(f"{source_id}: the file differs from its cleared sha256")
             document = self.documents[source_id] = {}
+            printed = {p["page"] for p in pages if p["source_id"] == source_id}
             checked = build.verified_lines(data, refs, set(entry.get("pages_excluded", [])), None, Counter(), [],
-                                           document)
+                                           document, keep_images=printed)
             for number, image, lines in checked:
-                self.lines[source_id, number] = (np.asarray(image.convert("L")), lines)
+                if number in printed:               # only printed pages' renders are held
+                    self.lines[source_id, number] = (np.asarray(image.convert("L")), lines)
 
     def get(self, page_id):
         page = self.pages[page_id]

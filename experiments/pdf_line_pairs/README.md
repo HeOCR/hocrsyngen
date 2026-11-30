@@ -16,6 +16,22 @@ python -m experiments.pdf_line_pairs.real --clearance clearance.json --pdf-dir p
     --reference-fonts src/hocrsyngen/data/synthetic/fonts --out out
 ```
 
+## Scope of the document verdicts
+
+The glyph-map and final-letter verdicts rest on the pages that are checked: every page not named in the clearance's
+`pages_excluded`. Each manifest and screen gives, per document, `verdict_scope`, `pages_in_file` and the pages examined.
+When only listed pages are examined, every kept line is still checked on its own page, but the document verdicts are
+weaker: a glyph pair rejects only if it fails with three or more uses **on those pages**, so a wrong map that shows
+mostly elsewhere no longer rejects the document; and the final-letter share rests on far fewer words (up to two wrong
+words always pass, more from 200 words). Such a run accepts those pages, not the document, and can differ from a
+whole-document run either way. A screen and the run it screens for must use the same clearance bytes.
+
+## Memory
+
+A page render is held only while its page is checked, except the pages a caller asks to keep (`real.py` keeps the
+printed pages; `screen.py` keeps none; `build.py` renders each page again when it captures it). At most 12 glyph shapes
+are held per (font, character). The extracted lines of every checked page are still held until the document is done.
+
 ## What is opened
 
 Only the files listed in the clearance file (`pdf_line_pairs.clearance.v1`: `receipt`, and per file `file`, `sha256`,

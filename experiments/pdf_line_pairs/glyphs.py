@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections import defaultdict
+from collections import Counter, defaultdict
 from functools import lru_cache
 from pathlib import Path
 
@@ -106,20 +106,34 @@ def reference_files(font_dir) -> list[Path]:
     return [found[n] for n in sorted(PINS)]
 
 
-def pair_verdicts(samples: dict, refs: References) -> dict:
-    """samples: (font, character) -> [shape, ...]. Returns {pair: {uses, margin, score, fails, closest}}."""
+class Samples:
+    """The shapes the verdicts need, in bounded memory: the first SAMPLES per (font, character), and how often each
+    pair was used. A long document has millions of glyphs."""
+
+    def __init__(self):
+        self.shapes, self.uses = {}, Counter()
+
+    def add(self, pair, found) -> None:
+        self.uses[pair] += 1
+        kept = self.shapes.setdefault(pair, [])
+        if len(kept) < SAMPLES:
+            kept.append(found)
+
+
+def pair_verdicts(samples: Samples, refs: References) -> dict:
+    """Returns {(font, character): {uses, margin, score, fails, closest}}."""
     out = {}
-    for (font, char), found in samples.items():
+    for (font, char), found in samples.shapes.items():
         if char not in refs.table:
             continue
         margins, own, rivals = [], [], defaultdict(int)
-        for one in found[:SAMPLES]:
+        for one in found:
             scores = refs.scores(one)
             rival = max((c for c in scores if c != char), key=scores.get)
             margins.append(scores[char] - scores[rival])
             own.append(scores[char])
             rivals[rival] += 1
         margin, score = float(np.median(margins)), float(np.median(own))
-        out[(font, char)] = {"uses": len(found), "margin": round(margin, 3), "score": round(score, 3),
+        out[(font, char)] = {"uses": samples.uses[(font, char)], "margin": round(margin, 3), "score": round(score, 3),
                              "closest": max(rivals, key=rivals.get), "fails": margin < -MARGIN or score < FLOOR}
     return out

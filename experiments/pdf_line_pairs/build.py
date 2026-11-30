@@ -11,7 +11,7 @@ import hashlib
 import io
 import json
 import subprocess
-from collections import Counter, defaultdict
+from collections import Counter
 from pathlib import Path
 
 import numpy as np
@@ -88,11 +88,19 @@ def builder_pins(reference_fonts) -> dict:
                            "space_em": extract.SPACE_EM}}
 
 
-def verified_lines(pdf: bytes, refs, excluded, max_pages, stats: Counter, pages_report: list, document: dict):
-    """[(page number, clean render, [(line, pixel box)])] after every check; [] when the document is rejected."""
+def page_image(pdf: bytes, number: int):
+    """The clean render of one page (numbered from 1), the same picture the checks saw."""
+    return Image.fromarray(verify.render_pair(pdf, number - 1)[0].astype("uint8"))
+
+
+def verified_lines(pdf: bytes, refs, excluded, max_pages, stats: Counter, pages_report: list, document: dict,
+                   keep_images=frozenset()):
+    """[(page number, clean render or None, [(line, pixel box)])] after every check, with no lines when the document is
+    rejected. A render is returned only for the page numbers in `keep_images`: a page is about 26 MB, so no other
+    render outlives its own page."""
     with pdfium.PdfDocument(pdf) as doc:
         count = len(doc)
-    samples, staged = defaultdict(list), []
+    samples, staged = glyphs.Samples(), []
     for number in range(count if max_pages is None else min(count, max_pages)):
         report = {"page": number + 1, "lines_found": 0, "lines_kept": 0, "drops": Counter()}
         pages_report.append(report)
@@ -121,8 +129,10 @@ def verified_lines(pdf: bytes, refs, excluded, max_pages, stats: Counter, pages_
                 if char.text in glyphs.ALPHABET:
                     shape = verify.glyph_shape(char, changed, to_pixel)
                     if shape is not None:
-                        samples[(char.font, char.text)].append(shape)
-        staged.append((number + 1, Image.fromarray(full.astype("uint8")), kept, report))
+                        samples.add((char.font, char.text), shape)
+        image = Image.fromarray(full.astype("uint8")) if number + 1 in keep_images else None
+        staged.append((number + 1, image, kept, report))
+        del full, bare, changed
     verdicts = glyphs.pair_verdicts(samples, refs)
     failed = {pair: v for pair, v in verdicts.items() if v["fails"]}
     wrong, words = verify.final_letter_errors(line.text for _, _, kept, _ in staged for line, _ in kept)
@@ -140,6 +150,10 @@ def verified_lines(pdf: bytes, refs, excluded, max_pages, stats: Counter, pages_
                 by_font.update([",".join(sorted({f for f, _ in failed}))])
             elif not reasons and pairs & set(failed):
                 by_font.update([",".join(sorted({f for f, _ in pairs & set(failed)}))])
+    examined = [r["page"] for r in pages_report if r.get("refused") != "excluded_page"]
+    # the scope of the document verdicts: they rest on these pages' evidence and no other
+    document.update(pages_in_file=count, pages_examined=examined, pages_examined_count=len(examined),
+                    verdict_scope="every_page" if len(examined) == count else "listed_pages_only")
     document.update(glyph_check_lines_dropped=sum(by_font.values()), glyph_check_lines_dropped_by_font=dict(by_font),
                     pairs_tested=len(verdicts), pairs_failed=[{"font": f, "char": c, **v} for (f, c), v in failed.items()],
                     final_letter_errors=wrong, hebrew_words=words, rejected=reasons, lines_after_geometry=before)
@@ -227,8 +241,9 @@ def build(clearance_path, pdf_dir, out, reference_fonts, calibration=None, varia
                                stats, pages_report, document)
         public = entry["image_licence_basis"] in PUBLIC_IMAGE and entry["text_licence"] in PUBLIC_TEXT
         by_page = {r["page"]: r for r in pages_report}
-        for number, image, lines in pages:
+        for number, _, lines in pages:
             if lines:
+                image = page_image(inputs[entry["source_id"]], number)      # rendered again, one page at a time
                 rows["public" if public else "internal"] += page_rows(
                     entry, entry["sha256"], number, image, lines, variants, fits, by_page[number])
         report[entry["source_id"]] = pages_report
