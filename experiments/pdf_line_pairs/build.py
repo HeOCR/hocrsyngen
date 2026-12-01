@@ -84,7 +84,9 @@ def character_map_report(documents: dict) -> dict:
             "share_dropped": round(dropped / candidates, 4) if candidates else None,
             "lines_dropped_by_font": dict(by_font), "punctuation_checked": False,
             "font_families_dropped": {k: d["font_families_dropped"] for k, d in documents.items()
-                                      if d.get("font_families_dropped")}}
+                                      if d.get("font_families_dropped")},
+            # not part of lines_dropped above, which counts lines with a failing glyph of their own
+            "lines_dropped_only_by_family": sum(d.get("glyph_family_lines_dropped", 0) for d in documents.values())}
 
 
 def builder_pins(reference_fonts) -> dict:
@@ -189,7 +191,8 @@ def verified_lines(pdf: bytes, refs, excluded, max_pages, stats: Counter, pages_
     # the scope of the document verdicts: they rest on these pages' evidence and no other
     document.update(pages_in_file=count, pages_examined=examined, pages_examined_count=len(examined),
                     verdict_scope="every_page" if len(examined) == count else "listed_pages_only",
-                    glyph_scope=glyph_scope, font_families_dropped=sorted(dropped_families))
+                    glyph_scope=glyph_scope, font_families_dropped=sorted(dropped_families),
+                    glyph_family_lines_dropped=0)                # lines only the family drop refused, counted below
     document.update(glyph_check_lines_dropped=sum(by_font.values()), glyph_check_lines_dropped_by_font=dict(by_font),
                     pairs_tested=len(verdicts), pairs_failed=[{"font": f, "char": c, **v} for (f, c), v in failed.items()],
                     embedded_font_pairs_failed=checks.report(), final_letter_errors=wrong, hebrew_words=words, rejected=reasons, lines_after_geometry=before)
@@ -201,6 +204,7 @@ def verified_lines(pdf: bytes, refs, excluded, max_pages, stats: Counter, pages_
             left = [row for row in good if not {glyphs.family(c.font) for c in row[0].ink} & dropped_families]
             if len(left) < len(good):
                 report["drops"]["glyph_family_dropped"] += len(good) - len(left)
+                document["glyph_family_lines_dropped"] += len(good) - len(left)
                 good = left
         alone = [row for row in good if id(row[0]) in odd]        # a line drop only: no pair or file verdict changes
         if alone:
@@ -237,6 +241,8 @@ def page_rows(entry, digest, number, image, lines, variants, fits, report):
 def make_row(ident, png, line, box, entry, number, variant, captured, params) -> dict:
     """One line pair in htext's row layout, plus the capture fields. No recognizer fills ocr_text or cer_nomarks."""
     digest = entry["sha256"]
+    # the families the line is drawn with, by the family glyph scope's own function, so that rows can be audited by family
+    params = {**params, "font_families": sorted({glyphs.family(c.font) for c in line.ink})}
     return {"id": ident, "image": {"bytes": png, "path": ident.replace("/", "_") + ".png"}, "text": line.text,
             "ocr_text": None, "cer_nomarks": None, "bbox": [int(round(v)) for v in box],
             "source_id": entry["source_id"], "scan_url": entry["url"], "scan_digest": digest, "scan_page": number,

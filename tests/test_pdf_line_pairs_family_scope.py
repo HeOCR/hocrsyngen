@@ -152,6 +152,31 @@ def test_what_the_family_drop_adds_to_the_glyph_by_glyph_check(faces):
     assert document["font_families_dropped"] == ["brokendigitsandpoints"]
 
 
+def test_one_family_under_its_several_names():
+    for names, want in ((("ArialMT", "Arial-BoldMT", "Arial-ItalicMT", "ABCDEF+Arial-BoldItalicMT", "Arial,Bold"), "arial"),
+                        (("TimesNewRomanPSMT", "TimesNewRomanPS-BoldMT", "TimesNewRomanPS-ItalicMT",
+                          "TimesNewRomanPS-BoldItalicMT", "TimesNewRoman"), "timesnewroman")):
+        assert {glyphs.family(n) for n in names} == {want}, {n: glyphs.family(n) for n in names}
+    assert glyphs.family("DavidLibre-Regular") == "davidlibre" != glyphs.family("MiriamLibre-Regular")
+    assert glyphs.family("MT") == "mt"                                  # never stripped down to nothing
+
+
+def test_rows_carry_their_families_and_family_only_drops_are_counted(faces):
+    face, _ = faces["digits-and-points"]
+    data = _pdf([[(FACE, t) for t in TEXT[:6]], [(face, t) for t in YEARS + POINTS]])
+    report, document = [], {}
+    pages = build.verified_lines(data, glyphs.references(str(FONTS)), set(), None, build.Counter(), report, document,
+                                 glyph_scope="family")
+    only_family = sum(r["drops"].get("glyph_family_dropped", 0) for r in report)
+    assert only_family >= len(POINTS) and document["glyph_family_lines_dropped"] == only_family
+    summary = build.character_map_report({"a": document})
+    assert summary["lines_dropped_only_by_family"] == only_family
+    line, box = pages[0][2][0]
+    entry = {"sha256": "0" * 64, "source_id": "a", "url": "madeup:a", "image_licence_basis": "cc0", "text_licence": "CC0"}
+    row = build.make_row("a/p0001/l000/x", b"png", line, box, entry, 1, "x", "rendered_simulation", {"seed": 1})
+    assert __import__("json").loads(row["capture_params"]) == {"font_families": ["davidlibre"], "seed": 1}
+
+
 def test_uses_lost_with_a_removed_page(faces):
     """C10: one use of the fault stays, two go with a page removed before the file reaches the check."""
     digits = faces["digits"][0]

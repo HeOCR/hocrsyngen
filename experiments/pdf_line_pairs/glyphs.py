@@ -162,7 +162,9 @@ def pair_verdicts(samples: Samples, refs: References) -> dict:
     return out
 
 
-_STYLE = re.compile(r"(regular|bold|italic|oblique|medium|light|book)$")
+# style words, and the foundry's "MT" and "PS" marks, which one name of a family carries and another doesn't
+# (ArialMT and Arial-BoldMT; TimesNewRomanPSMT and TimesNewRomanPS-BoldMT)
+_STYLE = re.compile(r"(regular|bold|italic|oblique|medium|light|book|mt|ps)$")
 
 
 def family(font_name: str) -> str:
