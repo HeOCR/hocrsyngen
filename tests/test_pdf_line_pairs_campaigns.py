@@ -73,7 +73,55 @@ def test_a_printed_code_of_the_second_campaign_is_read_and_accepted():
     assert register.check_codes(found, PCT) == "another_set_code"
 
 
-def test_the_first_campaigns_intake_record_takes_no_other_campaigns_pages(tmp_path):
-    accepted = {"script_sha256": "1" * 64, "people_script_sha256": "2" * 64}
-    with pytest.raises(ValueError, match="of their own"):
-        intake.kept_captures(tmp_path / "absent", {PH}, set(), accepted)    # refused before anything is opened
+ACCEPTED = {"script_sha256": "1" * 64, "people_script_sha256": "2" * 64}
+PINS = {**{k: "3" * 64 for k in intake.PH1_PINNED}, **{k: ["4" * 64] for k in intake.PH1_PINNED_LISTS},
+        "collection_record_sha256": None}
+
+
+def intake_folder(tmp_path, schema, page_id, kind="scan", source=None, method="qr", name="in", **changes):
+    folder = tmp_path / name
+    data = b"made-up capture bytes"
+    digest = intake.sha(data)
+    source = source or (intake.PH1_SOURCES[kind] if schema == intake.PH1_SCHEMA else "scan:batch-01")
+    target = folder / "kept" / source.replace(":", "-")
+    target.mkdir(parents=True)
+    (target / f"{digest[:16]}.png").write_bytes(data)
+    row = {"source": source, "kind": kind, "outcome": "kept", "page_id": page_id, "match_method": method,
+           "sanitized_sha256": digest, "suffix": ".png"}
+    record = {"schema": schema, **ACCEPTED, "print_records_sha256": ["5" * 64], "files": [row]}
+    record |= (PINS if schema == intake.PH1_SCHEMA else {"consents_sha256": "6" * 64}) | changes
+    (folder / "intake-record.json").write_text(json.dumps({k: v for k, v in record.items() if v != "ABSENT"}))
+    return folder
+
+
+def read(folder, page_id):
+    return intake.kept_captures(folder, {page_id}, {"5" * 64}, ACCEPTED)[0]
+
+
+def test_each_campaigns_captures_come_in_its_own_record(tmp_path):
+    for schema, page_id, kind in ((intake.SCHEMA, PCT, "scan"), (intake.PH1_SCHEMA, PH, "scan"),
+                                  (intake.PH1_SCHEMA, PH, "phone")):
+        got = read(intake_folder(tmp_path, schema, page_id, kind, name=f"ok-{page_id}-{kind}"), page_id)
+        assert [(c.page_id, c.kind) for c in got] == [(page_id, kind)] and got[0].read()
+    for n, (schema, page_id) in enumerate(((intake.SCHEMA, PH), (intake.PH1_SCHEMA, PCT))):
+        with pytest.raises(ValueError, match="campaign"):
+            read(intake_folder(tmp_path, schema, page_id, name=f"crossed-{n}"), page_id)
+    with pytest.raises(ValueError, match="one campaign"):
+        intake.kept_captures(tmp_path / "absent", {PH, PCT}, set(), ACCEPTED)       # before anything is opened
+
+
+@pytest.mark.parametrize("changes", [
+    {"capture_list_sha256": "ABSENT"}, {"train_list_sha256": "x"}, {"consent_record_sha256": None},
+    {"clean_exclusions_sha256": "ABSENT"}, {"stage_manifests_sha256": []}, {"ph1_intake_sha256": "4" * 64},
+    {"collection_record_sha256": "ABSENT"}, {"collection_record_sha256": "x"},
+], ids=lambda c: next(iter(c)))
+def test_the_adapter_record_must_pin_its_inputs(tmp_path, changes):
+    with pytest.raises(ValueError, match="pin every input"):
+        read(intake_folder(tmp_path, intake.PH1_SCHEMA, PH, **changes), PH)
+
+
+@pytest.mark.parametrize("changes", [{"method": "manual"}, {"method": "image"}, {"source": "scan:batch-01"},
+                                     {"kind": "scan", "source": "ph1:phone"}], ids=str)
+def test_only_code_tied_rows_in_form_are_taken(tmp_path, changes):
+    with pytest.raises(ValueError, match="in form"):
+        read(intake_folder(tmp_path, intake.PH1_SCHEMA, PH, **changes), PH)

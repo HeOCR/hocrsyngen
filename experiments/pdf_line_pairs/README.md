@@ -85,7 +85,9 @@ records that run used. Intake is a separate program that handles consent, locati
 (`PCT1-XXXXXX`) and the face and person check that is the gate. This tool:
 
 A print record's schema says which campaign's page ids it holds, and so which printed codes are a page's own; one run
-takes one campaign. Any other campaign's code refuses the capture. The intake record above takes `PCT1` pages only.
+takes one campaign. Any other campaign's code refuses the capture. The intake record above takes `PCT1` pages only;
+the other form's captures come in an adapter's own record, which pins every input the adapter read and takes only
+captures tied by a decoder's reading of the printed code.
 
 - accepts the record only if its intake and people-check script digests are the ones the caller names as accepted, and
   its print-record digests equal those of the records given;
