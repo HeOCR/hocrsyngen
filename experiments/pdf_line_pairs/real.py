@@ -145,7 +145,7 @@ def wrong_page_survivors(image_bgr, seen, matrix, page_id, sources) -> int | Non
 
 
 def build_real(clearance_path, pdf_dir, record_paths, intake_dir, accepted, reference_fonts, out, tags=None,
-               extra_detector=None, allow_dry_run=False, glyph_mode="drop") -> dict:
+               extra_detector=None, allow_dry_run=False, glyph_mode="drop", planted_mode="drop") -> dict:
     clearance = build.load_clearance(clearance_path)
     pages, digests = intake.print_pages(record_paths, clearance, allow_dry_run)
     captures, record_sha = intake.kept_captures(intake_dir, {p["page_id"] for p in pages}, digests, accepted)
@@ -196,7 +196,8 @@ def build_real(clearance_path, pdf_dir, record_paths, intake_dir, accepted, refe
         if planted["wrong_page"] is None:
             drop("wrong_page_check_impossible")
             continue
-        if any(planted.values()):
+        survivors = sorted(k for k, v in planted.items() if v)
+        if survivors and planted_mode == "drop":
             drop("planted_check_survived")      # a wrong alignment passed here: trust nothing from this capture
             continue
         report["lines_kept"] = kept
@@ -213,6 +214,8 @@ def build_real(clearance_path, pdf_dir, record_paths, intake_dir, accepted, refe
                 "capture_sha256": item.sha256, "page_id": item.page_id, "intake_match_method": item.match_method,
                 "scale": round(scale, 4), "homography": [round(float(v), 8) for v in matrix.ravel()],
                 "line": measures})
+            if survivors:      # planted_mode "count": the capture stays, its rows say so (the audit measures them)
+                row["tags"] = [*row["tags"], *(f"planted_survivor:{k}" for k in survivors)]
             rows["public" if public else "internal"].append(row)
     shards = {}
     for part, part_rows in rows.items():
@@ -236,6 +239,9 @@ def build_real(clearance_path, pdf_dir, record_paths, intake_dir, accepted, refe
                    **({"rows_with_a_glyph_flag": sum(any(t.startswith("glyph_flag:") for t in r["tags"]) for r in every)}
                       if glyph_mode == "flag" else {})},
         **({"glyph_mode": "flag"} if glyph_mode == "flag" else {}),
+        **({"planted_mode": "count",
+            "captures_kept_with_planted_survivors": sum(bool([k for k, v in (r.get("planted_survivors") or {}).items() if v])
+                                                        for r in reports if "lines_kept" in r)} if planted_mode == "count" else {}),
         "shards": shards, "captures": reports}
     (out / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     return manifest
@@ -251,13 +257,16 @@ def main(argv=None):
     parser.add_argument("--tags", type=Path)
     parser.add_argument("--extra-people-check", action="store_true",
                         help="also run OpenCV's weak detectors (recall unmeasured); they can only add drops")
+    parser.add_argument("--planted-mode", choices=("drop", "count"), default="drop",
+                        help="count: a capture whose planted checks survive stays, its rows tagged planted_survivor:<kind>")
     parser.add_argument("--glyph-mode", choices=build.GLYPH_MODES, default="drop",
                         help="flag: keep lines the glyph check would refuse and tag them glyph_flag (our own renders)")
     a = parser.parse_args(argv)
     accepted = {"script_sha256": a.accepted_intake_sha256, "people_script_sha256": a.accepted_people_sha256}
     manifest = build_real(a.clearance, a.pdf_dir, a.records, a.intake_dir, accepted, a.reference_fonts, a.out,
                           json.loads(a.tags.read_text()) if a.tags else None,
-                          people.OpenCvPeople() if a.extra_people_check else None, glyph_mode=a.glyph_mode)
+                          people.OpenCvPeople() if a.extra_people_check else None, glyph_mode=a.glyph_mode,
+                          planted_mode=a.planted_mode)
     print(json.dumps(manifest["totals"], indent=1))
 
 
