@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ctypes
+import hashlib
 import math
 import re
 import unicodedata
@@ -31,6 +32,8 @@ class Char:
     index: int                                  # reader order
     map_error: bool
     em: float = 0.0                             # the type size on the page, in points
+    program: str = ""                           # sha256 of the embedded font program; "" if the reader gives none
+    face: int = 0                               # the reader's font object, comparable only within one page
 
 
 @dataclass
@@ -62,9 +65,27 @@ def page_refusal(page) -> str | None:
     return None if has_text_object else "no_text_objects"
 
 
+def _font_of(textpage, index, programs) -> tuple[int, str]:
+    """(the font object's address, the sha256 of its program) for one character. A font's name doesn't identify it:
+    one file can hold several fonts of one name."""
+    text_object = C.FPDFText_GetTextObject(textpage.raw, index)
+    font = C.FPDFTextObj_GetFont(text_object) if text_object else None
+    if not font:
+        return 0, ""
+    face = ctypes.cast(font, ctypes.c_void_p).value
+    if face not in programs:
+        size, digest = ctypes.c_size_t(), ""
+        if C.FPDFFont_GetFontData(font, None, 0, ctypes.byref(size)) and size.value:
+            data = (ctypes.c_uint8 * size.value)()
+            if C.FPDFFont_GetFontData(font, data, size.value, ctypes.byref(size)):
+                digest = hashlib.sha256(bytes(data)).hexdigest()
+        programs[face] = digest
+    return face, programs[face]
+
+
 def page_chars(page) -> list[Char]:
     textpage = page.get_textpage()
-    out = []
+    out, programs = [], {}
     for i in range(textpage.count_chars()):
         code = C.FPDFText_GetUnicode(textpage.raw, i)
         if C.FPDFText_IsGenerated(textpage.raw, i) == 1 or code in (10, 13):
@@ -86,9 +107,10 @@ def page_chars(page) -> list[Char]:
             bearing = max(0.0, tight[0] - x.value)
             loose = (tight[0] - bearing, loose[1], tight[2] + bearing, loose[3])
         em = size if size > 1.5 else (rect.top - rect.bottom) / 1.2     # some producers report no usable size
+        face, program = _font_of(textpage, i, programs)
         out.append(Char(text, tight, loose, (x.value, y.value),
                         buffer.value.decode("utf-8", "replace"), i,
-                        C.FPDFText_HasUnicodeMapError(textpage.raw, i) == 1, max(1.0, em)))
+                        C.FPDFText_HasUnicodeMapError(textpage.raw, i) == 1, max(1.0, em), program, face))
     return out
 
 

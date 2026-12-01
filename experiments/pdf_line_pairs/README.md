@@ -30,7 +30,7 @@ whole-document run either way. A screen and the run it screens for must use the 
 
 A page render is held only while its page is checked, except the pages a caller asks to keep (`real.py` keeps the
 printed pages; `screen.py` keeps none; `build.py` renders each page again when it captures it). At most 12 glyph shapes
-are held per (font, character). The extracted lines of every checked page are still held until the document is done.
+are held per (font, character) at each of the glyph check's three levels, a page's own being dropped when it ends. The extracted lines of every checked page are still held until the document is done.
 
 ## What is opened
 
@@ -58,6 +58,13 @@ Nothing is kept or dropped because a model can or can't read it, and `ocr_text` 
   manifest and screen reports, under `character_map_check`, the documents it rejected and the lines it dropped, with
   font names and the share. **It leans to conventional typefaces:** unusual ones are likelier to be rejected.
   **Punctuation isn't compared,** so a sample audit has to cover it.
+- **A font's name doesn't identify it.** One file can hold several fonts of one name, and only the first 12 shapes of
+  a pair are compared, so the same comparison also runs per embedded font program over the checked pages, and per font
+  object on each page (one program can come with two Unicode maps). A pair failing at any of the three levels drops its
+  lines. The document is rejected as above by name, or when the failing programs, or the failing per-page font
+  objects, add up to three uses of one character of one font name. The finer levels only add refusals; they are
+  listed under `embedded_font_pairs_failed`. Two faults they can't separate: two fonts that the reader can't tell
+  apart, and a fault in a program whose shapes still pass the comparison.
 - **Order:** the logical order is rebuilt from where the glyphs are, and must reproduce the drawn order under the
   Unicode bidi algorithm. Lines with more than one possible reading are dropped; number joins and Latin with digits
   also need the PDF reader's own order to agree. Misplaced Hebrew final letters reject a document.
