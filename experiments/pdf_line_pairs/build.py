@@ -101,6 +101,7 @@ def verified_lines(pdf: bytes, refs, excluded, max_pages, stats: Counter, pages_
     with pdfium.PdfDocument(pdf) as doc:
         count = len(doc)
     samples, staged = glyphs.Samples(), []
+    checks = glyphs.FontChecks(refs)
     for number in range(count if max_pages is None else min(count, max_pages)):
         report = {"page": number + 1, "lines_found": 0, "lines_kept": 0, "drops": Counter()}
         pages_report.append(report)
@@ -130,37 +131,43 @@ def verified_lines(pdf: bytes, refs, excluded, max_pages, stats: Counter, pages_
                     shape = verify.glyph_shape(char, changed, to_pixel)
                     if shape is not None:
                         samples.add((char.font, char.text), shape)
+                        checks.add(number + 1, char, shape)
         image = Image.fromarray(full.astype("uint8")) if number + 1 in keep_images else None
+        checks.end_page(number + 1)
         staged.append((number + 1, image, kept, report))
         del full, bare, changed
     verdicts = glyphs.pair_verdicts(samples, refs)
     failed = {pair: v for pair, v in verdicts.items() if v["fails"]}
     wrong, words = verify.final_letter_errors(line.text for _, _, kept, _ in staged for line, _ in kept)
     reasons = []
-    if any(v["uses"] >= glyphs.SURE_USES for v in failed.values()):
+    checks.finish()
+    if any(v["uses"] >= glyphs.SURE_USES for v in failed.values()) or checks.sure():
         reasons.append("glyph_disagrees_with_layer")
     if verify.finals_fail(wrong, words):
         reasons.append("final_letters_misplaced")
     before = sum(len(kept) for _, _, kept, _ in staged)
+    def failing(number, line):
+        """The names of the fonts for which a character of this line failed, at any level."""
+        return sorted({c.font for c in line.ink if (c.font, c.text) in failed or checks.failed(number, c)})
+
+    every_failing = sorted({f for f, _ in failed} | checks.failing_names())
     by_font = Counter()
-    for _, _, kept, _ in staged:
+    for number, _, kept, _ in staged:
         for line, _ in kept:
-            pairs = {(c.font, c.text) for c in line.ink}
             if "glyph_disagrees_with_layer" in reasons:
-                by_font.update([",".join(sorted({f for f, _ in failed}))])
-            elif not reasons and pairs & set(failed):
-                by_font.update([",".join(sorted({f for f, _ in pairs & set(failed)}))])
+                by_font.update([",".join(every_failing)])
+            elif not reasons and failing(number, line):
+                by_font.update([",".join(failing(number, line))])
     examined = [r["page"] for r in pages_report if r.get("refused") != "excluded_page"]
     # the scope of the document verdicts: they rest on these pages' evidence and no other
     document.update(pages_in_file=count, pages_examined=examined, pages_examined_count=len(examined),
                     verdict_scope="every_page" if len(examined) == count else "listed_pages_only")
     document.update(glyph_check_lines_dropped=sum(by_font.values()), glyph_check_lines_dropped_by_font=dict(by_font),
                     pairs_tested=len(verdicts), pairs_failed=[{"font": f, "char": c, **v} for (f, c), v in failed.items()],
-                    final_letter_errors=wrong, hebrew_words=words, rejected=reasons, lines_after_geometry=before)
+                    embedded_font_pairs_failed=checks.report(), final_letter_errors=wrong, hebrew_words=words, rejected=reasons, lines_after_geometry=before)
     out = []
     for number, image, kept, report in staged:
-        good = [] if reasons else [row for row in kept
-                                   if not {(c.font, c.text) for c in row[0].ink} & set(failed)]
+        good = [] if reasons else [row for row in kept if not failing(number, row[0])]
         report["drops"]["document_rejected" if reasons else "glyph_pair_failed"] += len(kept) - len(good)
         report["lines_kept"] = len(good)
         out.append((number, image, good))

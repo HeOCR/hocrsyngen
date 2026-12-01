@@ -21,6 +21,7 @@ DIGITS = "0123456789"
 LATIN = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 ALPHABET = HEBREW + DIGITS + LATIN
 SIDE, EM_PX, SAMPLES = 32, 96, 12
+SCORE_CACHE = 20_000    # shapes whose scores are remembered, about 150 MB at most
 # The reference faces, pinned: printed text faces only (a handwriting or display face would let almost any shape pass).
 PINS = json.loads((Path(__file__).parent / "reference_faces.json").read_text())
 # a pair fails when another character explains its ink better by more than MARGIN, or nothing like the claimed
@@ -55,6 +56,7 @@ def shape(mask: np.ndarray, top: float, baseline: float, em: float):
 class References:
     def __init__(self, font_paths):
         self.table = {}                      # character -> (ink matrix, rise, drop, width) over the faces
+        self._scored = {}                    # a bounded memory of scores(), by shape
         rows = defaultdict(list)
         for path in sorted(map(Path, font_paths)):
             font = ImageFont.truetype(str(path), EM_PX, layout_engine=ImageFont.Layout.BASIC)
@@ -85,7 +87,13 @@ class References:
 
     def scores(self, found) -> dict[str, float]:
         ink, rise, drop, width = found
-        out = {}
+        # the same drawn glyph recurs page after page; the score depends on these values alone
+        key = (ink.tobytes(), float(rise), float(drop), float(width))
+        if key in self._scored:
+            return self._scored[key]
+        if len(self._scored) >= SCORE_CACHE:
+            self._scored.clear()
+        out = self._scored[key] = {}
         for char, (inks, rises, drops, widths) in self.table.items():
             s = inks @ ink - .8 * np.abs(rises - rise) - .8 * np.abs(drops - drop) - .3 * np.abs(widths - width)
             out[char] = float(s.max())
@@ -137,3 +145,55 @@ def pair_verdicts(samples: Samples, refs: References) -> dict:
         out[(font, char)] = {"uses": samples.uses[(font, char)], "margin": round(margin, 3), "score": round(score, 3),
                              "closest": max(rivals, key=rivals.get), "fails": margin < -MARGIN or score < FLOOR}
     return out
+
+
+class FontChecks:
+    """The same verdicts for finer units than a font's name, on top of the by-name ones: one file can hold several fonts
+    of one name, and only the first SAMPLES shapes of a pair are looked at, so by name alone a faulty font can hide
+    behind a sound one. Two units, each with its own samples: the embedded font program across the whole check, and
+    each font object on each page (one program can come with two different Unicode maps). These only ever add
+    refusals."""
+
+    def __init__(self, refs):
+        self.refs = refs
+        self._programs, self._page = Samples(), Samples()
+        self._failed = {"program": {}, "font_object": {}}      # unit -> {key: verdict}
+
+    def add(self, number, char, shape) -> None:
+        self._programs.add(((char.font, char.program), char.text), shape)
+        self._page.add(((char.font, char.program, char.face), char.text), shape)
+
+    def _judge(self, unit, samples, where) -> None:
+        for (key, char), verdict in pair_verdicts(samples, self.refs).items():
+            if verdict["fails"]:
+                self._failed[unit][where, key, char] = verdict
+
+    def end_page(self, number) -> None:
+        """A page's font objects are judged, and their samples dropped, when the page ends."""
+        self._judge("font_object", self._page, number)
+        self._page = Samples()
+
+    def finish(self) -> None:
+        self._judge("program", self._programs, None)
+
+    def failed(self, number, char) -> bool:
+        return ((None, (char.font, char.program), char.text) in self._failed["program"]
+                or (number, (char.font, char.program, char.face), char.text) in self._failed["font_object"])
+
+    def sure(self) -> bool:
+        """Whether the failing units of one kind add up to SURE_USES for one character of one font name: splitting a
+        font into copies mustn't keep its uses apart."""
+        for failures in self._failed.values():
+            uses = Counter()
+            for (_, key, char), verdict in failures.items():
+                uses[key[0], char] += verdict["uses"]
+            if any(total >= SURE_USES for total in uses.values()):
+                return True
+        return False
+
+    def failing_names(self) -> set:
+        return {key[0] for failures in self._failed.values() for _, key, _ in failures}
+
+    def report(self) -> list:
+        return [{"unit": unit, "font": key[0], "program_sha256": key[1], "page": where, "char": char, **verdict}
+                for unit, failures in self._failed.items() for (where, key, char), verdict in failures.items()]
