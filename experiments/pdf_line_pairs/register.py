@@ -84,7 +84,19 @@ def homography(capture, page):
     target = np.float32([points_b[m.trainIdx] for m in good])
     matrix, mask = cv2.findHomography(source, target, cv2.RANSAC, 4.0, maxIters=5000, confidence=.999)
     inliers = int(mask.sum()) if mask is not None else 0
-    return (matrix, inliers) if matrix is not None and np.linalg.det(matrix[:2, :2]) > 0 else (None, 0)
+    usable = matrix is not None and _reversible(matrix) and np.linalg.det(matrix[:2, :2]) > 0
+    return (matrix, inliers) if usable else (None, 0)
+
+
+def _reversible(matrix) -> bool:
+    """Whether the fit has a finite inverse. A degenerate fit, which another page's features can produce, has none, and
+    nothing can be cut with it."""
+    if not np.isfinite(matrix).all():
+        return False
+    try:
+        return bool(np.isfinite(np.linalg.inv(matrix)).all())
+    except np.linalg.LinAlgError:
+        return False
 
 
 def rectify(capture_bgr, matrix, page_shape, out_scale):
