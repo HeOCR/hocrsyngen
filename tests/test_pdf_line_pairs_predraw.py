@@ -2,6 +2,7 @@
 import hashlib
 import io
 import json
+import re
 
 import pytest
 
@@ -69,7 +70,8 @@ def test_eligible_pages_exclusions_and_no_text_in_any_output(tmp_path):
     assert summary["rejected_documents_by_failing_font"] and summary["pages_eligible"] == 2
     written = "".join(p.read_text() for p in (tmp_path / "out").rglob("*.json"))
     words = {w for s in SENTENCES for w in s.split() if len(w) > 2}
-    assert not any(w in written or w.encode("unicode_escape").decode() in written for w in words)
+    prose = re.sub(r"\b[0-9a-f]{40}(?:[0-9a-f]{24})?\b", "", written)    # pinned hashes can spell a year by chance
+    assert not any(w in prose or w.encode("unicode_escape").decode() in prose for w in words)
     assert sorted(p.suffix for p in (tmp_path / "out").rglob("*") if p.is_file()) == [".json"] * 5
     # a rejected document is described by its reasons and font names, never by characters
     bad = json.loads((tmp_path / "out/documents/bad.json").read_text())

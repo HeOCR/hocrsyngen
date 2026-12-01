@@ -62,6 +62,13 @@ Nothing is kept or dropped because a model can or can't read it, and `ocr_text` 
   any glyph that fails by itself is dropped (`glyph_instance_failed`), and so is one with a glyph too faint to compare.
   A pair's verdict is a median, which outvotes a few wrong glyphs, as when one font's map sends two glyphs to one
   character. This is a line drop only: pair verdicts and file rejection don't change.
+- **A narrower rejection, off unless a clearance asks for it** (`"glyph_scope": "family"` with a
+  `glyph_scope_receipt`; the default is `"file"`, as above). Any failure at any level counts with one use, every page is
+  also judged by itself, and instead of the document the failing font's family is dropped from every page. The file must
+  be checked whole (no excluded page, no page limit): pages that mustn't be used are removed before it gets here, and
+  never split into smaller files, because the whole file shares the verdicts. **It keeps lines the default refuses:** a
+  fault the comparison can't see, such as a wrong punctuation mark, was only ever refused because something else in
+  the file failed. A run that uses it has to say so, and audit punctuation.
 - **A font's name doesn't identify it.** One file can hold several fonts of one name, and only the first 12 shapes of
   a pair are compared, so the same comparison also runs per embedded font program over the checked pages, and per font
   object on each page (one program can come with two Unicode maps). A pair failing at any of the three levels drops its

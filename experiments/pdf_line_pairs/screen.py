@@ -24,9 +24,11 @@ def screen(clearance_path, pdf_dir, reference_fonts) -> dict:
         if build.sha(data) != entry["sha256"]:
             raise ValueError(f"{entry['source_id']}: the file differs from its cleared sha256")
         pages, document = [], documents.setdefault(entry["source_id"], {})
-        build.verified_lines(data, refs, set(entry.get("pages_excluded", [])), None, Counter(), pages, document)
+        build.verified_lines(data, refs, set(entry.get("pages_excluded", [])), None, Counter(), pages, document,
+                             glyph_scope=clearance.get("glyph_scope", "file"))
         sources[entry["source_id"]] = {
             "sha256": entry["sha256"], "rejected": document.get("rejected", []),
+            "glyph_scope": document["glyph_scope"], "font_families_dropped": document["font_families_dropped"],
             **{k: document[k] for k in ("verdict_scope", "pages_in_file", "pages_examined_count", "pages_examined")},
             "pages": [{"page": p["page"], "lines_found": p["lines_found"], "lines_accepted": p["lines_kept"],
                        **({"refused": p["refused"]} if "refused" in p else {}), "drops": dict(+p["drops"])}
