@@ -91,6 +91,11 @@ line count, so that pages that would yield nothing aren't printed.
 records that run used. Intake is a separate program that handles consent, location removal, the tie to a printed page
 (`PCT1-XXXXXX`) and the face and person check that is the gate. This tool:
 
+A print record's schema says which campaign's page ids it holds, and so which printed codes are a page's own; one run
+takes one campaign. Any other campaign's code refuses the capture. The intake record above takes `PCT1` pages only;
+the other form's captures come in an adapter's own record, which pins every input the adapter read and takes only
+captures tied by a decoder's reading of the printed code.
+
 - accepts the record only if its intake and people-check script digests are the ones the caller names as accepted, and
   its print-record digests equal those of the records given;
 - opens only files listed as `kept`, each matching its recorded sha256, and stops if the folder holds anything else;
