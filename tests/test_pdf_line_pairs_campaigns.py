@@ -120,7 +120,7 @@ def test_the_adapter_record_must_pin_its_inputs(tmp_path, changes):
         read(intake_folder(tmp_path, intake.PH1_SCHEMA, PH, **changes), PH)
 
 
-@pytest.mark.parametrize("method", ["qr", "qr_vision", "owner_tie"])
+@pytest.mark.parametrize("method", ["qr", "qr_vision", "owner_tie", "ops_visual"])
 def test_a_code_tie_or_the_owners_tie_is_taken(tmp_path, method):
     got = read(intake_folder(tmp_path, intake.PH1_SCHEMA, PH, method=method, name=f"m-{method}"), PH)
     assert [(c.page_id, c.match_method) for c in got] == [(PH, method)]
@@ -133,7 +133,7 @@ def test_the_consent_record_sha_is_optional_but_in_form(tmp_path):
 
 
 @pytest.mark.parametrize("changes", [{"method": "manual"}, {"method": "image"}, {"source": "scan:batch-01"},
-                                     {"kind": "scan", "source": "ph1:phone"}, {"method": "owner-tie"}, {"method": "Owner_Tie"},
+                                     {"kind": "scan", "source": "ph1:phone"}, {"method": "owner-tie"}, {"method": "Owner_Tie"}, {"method": "ops-visual"}, {"method": "visual"},
                                      {"method": "owner_tie ", "source": "ph1:phone"}], ids=str)
 def test_only_code_tied_rows_in_form_are_taken(tmp_path, changes):
     with pytest.raises(ValueError, match="in form"):
