@@ -50,8 +50,11 @@ def code_payloads(image_bgr) -> set[str]:
             scaled = view if scale == 1.0 else cv2.resize(view, None, fx=scale, fy=scale)
             if max(scaled.shape[:2]) > 6000 or min(scaled.shape[:2]) < 21:
                 continue
-            texts = {detector.detectAndDecode(scaled)[0]}
-            ok, many, _, _ = detector.detectAndDecodeMulti(scaled)
+            try:                          # OpenCV's reader can fail on an odd picture: no code from this view, never a stop
+                texts = {detector.detectAndDecode(scaled)[0]}
+                ok, many, _, _ = detector.detectAndDecodeMulti(scaled)
+            except cv2.error:
+                continue
             if ok:
                 texts.update(many)
             texts.discard("")
