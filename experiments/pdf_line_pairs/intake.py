@@ -19,7 +19,7 @@ SCHEMA, PRINT_RECORD = "heocr.pctrain1.intake.v1", "heocr.pctrain1.print_record.
 PRINT_RECORDS = {PRINT_RECORD: "PCT1", "heocr.ph1.train_print_record.v1": "PH1"}
 # the second campaign's captures come through an adapter, with a record of their own
 PH1_SCHEMA = "heocr.ph1.train_capture_intake.v1"
-PH1_PINNED = ("capture_list_sha256", "train_list_sha256", "consent_record_sha256", "clean_exclusions_sha256")
+PH1_PINNED = ("capture_list_sha256", "train_list_sha256", "clean_exclusions_sha256")     # the consent record sha is optional (below)
 PH1_PINNED_LISTS = ("stage_manifests_sha256", "ph1_intake_sha256")
 PH1_SOURCES = {"scan": "ph1:scan", "phone": "ph1:phone"}
 PH1_METHODS = {"qr", "qr_vision", "owner_tie"}          # a decoder's reading of the printed code, or a person's (the owner's)
@@ -95,6 +95,8 @@ def kept_captures(intake_dir, page_ids: set[str], print_record_digests: set[str]
         lists = [record.get(k) for k in PH1_PINNED_LISTS]
         if (not all(_SHA.fullmatch(str(record.get(k))) for k in PH1_PINNED)
                 or not all(isinstance(v, list) and v and all(_SHA.fullmatch(str(x)) for x in v) for v in lists)
+                or "consent_record_sha256" not in record
+                or not (record["consent_record_sha256"] is None or _SHA.fullmatch(str(record["consent_record_sha256"])))
                 or "collection_record_sha256" not in record
                 or not (record["collection_record_sha256"] is None
                         or _SHA.fullmatch(str(record["collection_record_sha256"])))):

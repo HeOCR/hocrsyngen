@@ -111,8 +111,8 @@ def test_each_campaigns_captures_come_in_its_own_record(tmp_path):
 
 
 @pytest.mark.parametrize("changes", [
-    {"capture_list_sha256": "ABSENT"}, {"train_list_sha256": "x"}, {"consent_record_sha256": None},
-    {"clean_exclusions_sha256": "ABSENT"}, {"stage_manifests_sha256": []}, {"ph1_intake_sha256": "4" * 64},
+    {"capture_list_sha256": "ABSENT"}, {"train_list_sha256": "x"}, {"consent_record_sha256": "x"},
+    {"consent_record_sha256": "ABSENT"}, {"clean_exclusions_sha256": "ABSENT"}, {"stage_manifests_sha256": []}, {"ph1_intake_sha256": "4" * 64},
     {"collection_record_sha256": "ABSENT"}, {"collection_record_sha256": "x"},
 ], ids=lambda c: next(iter(c)))
 def test_the_adapter_record_must_pin_its_inputs(tmp_path, changes):
@@ -124,6 +124,12 @@ def test_the_adapter_record_must_pin_its_inputs(tmp_path, changes):
 def test_a_code_tie_or_the_owners_tie_is_taken(tmp_path, method):
     got = read(intake_folder(tmp_path, intake.PH1_SCHEMA, PH, method=method, name=f"m-{method}"), PH)
     assert [(c.page_id, c.match_method) for c in got] == [(PH, method)]
+
+
+def test_the_consent_record_sha_is_optional_but_in_form(tmp_path):
+    for n, value in enumerate((None, "7" * 64)):
+        got = read(intake_folder(tmp_path, intake.PH1_SCHEMA, PH, consent_record_sha256=value, name=f"c-{n}"), PH)
+        assert [c.page_id for c in got] == [PH]
 
 
 @pytest.mark.parametrize("changes", [{"method": "manual"}, {"method": "image"}, {"source": "scan:batch-01"},
