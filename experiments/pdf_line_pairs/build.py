@@ -102,6 +102,7 @@ def verified_lines(pdf: bytes, refs, excluded, max_pages, stats: Counter, pages_
         count = len(doc)
     samples, staged = glyphs.Samples(), []
     checks = glyphs.FontChecks(refs)
+    odd = set()                         # kept lines with a glyph that fails on its own, by id()
     for number in range(count if max_pages is None else min(count, max_pages)):
         report = {"page": number + 1, "lines_found": 0, "lines_kept": 0, "drops": Counter()}
         pages_report.append(report)
@@ -132,6 +133,8 @@ def verified_lines(pdf: bytes, refs, excluded, max_pages, stats: Counter, pages_
                     if shape is not None:
                         samples.add((char.font, char.text), shape)
                         checks.add(number + 1, char, shape)
+                    if glyphs.instance_fails(refs, char.text, shape):
+                        odd.add(id(line))
         image = Image.fromarray(full.astype("uint8")) if number + 1 in keep_images else None
         checks.end_page(number + 1)
         staged.append((number + 1, image, kept, report))
@@ -169,6 +172,10 @@ def verified_lines(pdf: bytes, refs, excluded, max_pages, stats: Counter, pages_
     for number, image, kept, report in staged:
         good = [] if reasons else [row for row in kept if not failing(number, row[0])]
         report["drops"]["document_rejected" if reasons else "glyph_pair_failed"] += len(kept) - len(good)
+        alone = [row for row in good if id(row[0]) in odd]        # a line drop only: no pair or file verdict changes
+        if alone:
+            report["drops"]["glyph_instance_failed"] += len(alone)
+            good = [row for row in good if id(row[0]) not in odd]
         report["lines_kept"] = len(good)
         out.append((number, image, good))
     stats["documents_rejected"] += bool(reasons)

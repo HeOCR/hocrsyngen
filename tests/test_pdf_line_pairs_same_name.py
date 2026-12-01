@@ -3,6 +3,7 @@
 A "faulty" font here draws one letter where the text layer names another: either its program's glyphs are swapped, or the
 same program comes with a swapped Unicode map. Every kept line must read as it is drawn."""
 import io
+import uuid
 
 import pytest
 
@@ -29,12 +30,12 @@ OTHERS = [MORE[2], MORE[3], SENTENCES[4], "הנגר בנה שולחן עגול �
 SWAPS = [("א", "ל"), ("ב", "ש"), ("מ", "ת"), ("ד", "ק")]
 # for the Unicode map: no letter with a final form, or the final-letter check would refuse the file by itself
 MAP_SWAPS = [("א", "ל"), ("ב", "ש"), ("ד", "ק")]
-_serial = iter(range(10_000))
 
 
 def _page_pdf(pages, face=FACE, rename=False, top=360):
     """pages: [[text]], all drawn with `face`."""
-    label = f"SameName{next(_serial)}"
+    # unique even if this module is imported twice: the library silently keeps the first font a label was given to
+    label = f"SameName{uuid.uuid4().hex}"
     pdfmetrics.registerFont(TTFont(label, str(face)))
     data = io.BytesIO()
     page = canvas.Canvas(data, pagesize=(420, 400), pageCompression=0)
