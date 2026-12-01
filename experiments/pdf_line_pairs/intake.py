@@ -15,6 +15,8 @@ from pathlib import Path
 from . import register
 
 SCHEMA, PRINT_RECORD = "heocr.pctrain1.intake.v1", "heocr.pctrain1.print_record.v1"
+# a print record's schema says which campaign's page ids it may hold
+PRINT_RECORDS = {PRINT_RECORD: "PCT1", "heocr.ph1.train_print_record.v1": "PH1"}
 KINDS = {"scan": "real_scan", "phone": "real_phone"}
 SUFFIXES = {".jpg", ".png", ".heic", ".heif"}
 _SHA = re.compile(r"[0-9a-f]{64}")
@@ -45,18 +47,22 @@ def print_pages(record_paths, clearance, allow_dry_run=False) -> tuple[list[dict
     by_sha = {}
     for entry in clearance["files"]:
         by_sha.setdefault(entry["sha256"], []).append(entry)
-    pages, seen, digests = [], set(), set()
+    pages, seen, digests, campaigns = [], set(), set(), set()
     for path in record_paths:
         data = Path(path).read_bytes()
         digests.add(sha(data))
         record = json.loads(data)
-        if record.get("schema") != PRINT_RECORD or not record.get("pages"):
+        if record.get("schema") not in PRINT_RECORDS or not record.get("pages"):
             raise ValueError("expected a print record")
+        campaigns.add(PRINT_RECORDS[record["schema"]])
+        if len(campaigns) > 1:
+            raise ValueError("one run takes one campaign's print records")
+        form = register.CAMPAIGN_CODES[PRINT_RECORDS[record["schema"]]]
         if record.get("dry_run") is not False and not allow_dry_run:
             raise ValueError("nothing was printed from a dry-run print record")
         for row in record["pages"]:
             found = by_sha.get(row["source_pdf_sha256"], [])
-            if not register.CODE.fullmatch(str(row["page_id"])) or row["page_id"] in seen or len(found) != 1:
+            if not form.fullmatch(str(row["page_id"])) or row["page_id"] in seen or len(found) != 1:
                 raise ValueError("a printed page's id is malformed or repeated, or its source isn't cleared exactly once")
             if row["source_page"] in set(found[0].get("pages_excluded", [])):
                 raise ValueError("an excluded source page was printed")
@@ -70,6 +76,8 @@ def kept_captures(intake_dir, page_ids: set[str], print_record_digests: set[str]
 
     Stops, with nothing opened, if the record doesn't match or the kept folder holds anything the record doesn't list.
     """
+    if any(register.campaign(p) != "PCT1" for p in page_ids):
+        raise ValueError("this intake record is PC-TRAIN1's; another campaign's captures need a record of their own")
     root = Path(intake_dir)
     data = (root / "intake-record.json").read_bytes()
     record = json.loads(data)

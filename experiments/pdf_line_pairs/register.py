@@ -12,6 +12,13 @@ import cv2
 import numpy as np
 
 CODE = re.compile(r"PCT1-[2-9A-HJ-NP-Z]{6}")      # the printed page id is the whole code text
+PH1_CODE = re.compile(r"PH1-[A-Z0-9]{4}")          # the other campaign's page ids
+CAMPAIGN_CODES = {"PCT1": CODE, "PH1": PH1_CODE}
+
+
+def campaign(page_id: str) -> str | None:
+    """Which campaign's page id this is, by its whole form."""
+    return next((name for name, form in CAMPAIGN_CODES.items() if form.fullmatch(page_id)), None)
 # a short upper-case mark, a dash and an id: the form capture campaigns print. A document's own web-address code isn't one
 SET_CODE = re.compile(r"[A-Z][A-Z0-9]{1,5}-[A-Z0-9]{4,8}")
 # Set on made-up pages; to be fixed, with the first pilot, before any real batch is processed.
@@ -55,10 +62,19 @@ def code_payloads(image_bgr) -> set[str]:
 
 
 def check_codes(payloads: set[str], page_id: str) -> str | None:
-    """Why a capture that intake tied to `page_id` must not be used, if its readable codes say so."""
-    if any(SET_CODE.fullmatch(t) and not t.startswith("PCT1-") for t in payloads):
+    """Why a capture that intake tied to `page_id` must not be used, if its readable codes say so. The page id's form
+    says which campaign it is; any other campaign's code is another set's."""
+    mine = campaign(page_id)
+    if mine is None:
+        raise ValueError("a page id of no known campaign")
+    form = CAMPAIGN_CODES[mine]
+    if mine == "PCT1":                   # as before: a PCT1- text that isn't a page code says nothing
+        foreign = any(SET_CODE.fullmatch(t) and not t.startswith("PCT1-") for t in payloads)
+    else:                                # anything shaped like a set code that isn't exactly a page code is refused
+        foreign = any(SET_CODE.fullmatch(t) and not form.fullmatch(t) for t in payloads)
+    if foreign:
         return "another_set_code"
-    ours = {t for t in payloads if CODE.fullmatch(t)}
+    ours = {t for t in payloads if form.fullmatch(t)}
     if ours - {page_id}:
         return "code_disagrees_with_intake"
     return None
