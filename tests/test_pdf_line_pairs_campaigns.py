@@ -75,7 +75,7 @@ def test_a_printed_code_of_the_second_campaign_is_read_and_accepted():
 
 ACCEPTED = {"script_sha256": "1" * 64, "people_script_sha256": "2" * 64}
 PINS = {**{k: "3" * 64 for k in intake.PH1_PINNED}, **{k: ["4" * 64] for k in intake.PH1_PINNED_LISTS},
-        "collection_record_sha256": None}
+        "consent_record_sha256": "3" * 64, "collection_record_sha256": None}
 
 
 def intake_folder(tmp_path, schema, page_id, kind="scan", source=None, method="qr", name="in", **changes):
