@@ -54,7 +54,7 @@ def _open(data: bytes, suffix: str):
 class SourcePages:
     """Renders and checked lines of the printed pages, made once each."""
 
-    def __init__(self, clearance, pdf_dir, refs, pages):
+    def __init__(self, clearance, pdf_dir, refs, pages, glyph_mode="drop"):
         self.entries = {e["source_id"]: e for e in clearance["files"]}
         self.pages = {p["page_id"]: p for p in pages}
         if len(self.pages) != len(pages) or any(p["source_id"] not in self.entries for p in pages):
@@ -69,7 +69,7 @@ class SourcePages:
             printed = {p["page"] for p in pages if p["source_id"] == source_id}
             checked = build.verified_lines(data, refs, set(entry.get("pages_excluded", [])), None, Counter(), [],
                                            document, keep_images=printed,
-                                           glyph_scope=clearance.get("glyph_scope", "file"))
+                                           glyph_scope=clearance.get("glyph_scope", "file"), glyph_mode=glyph_mode)
             for number, image, lines in checked:
                 if number in printed:               # only printed pages' renders are held
                     self.lines[source_id, number] = (np.asarray(image.convert("L")), lines)
@@ -145,13 +145,13 @@ def wrong_page_survivors(image_bgr, seen, matrix, page_id, sources) -> int | Non
 
 
 def build_real(clearance_path, pdf_dir, record_paths, intake_dir, accepted, reference_fonts, out, tags=None,
-               extra_detector=None, allow_dry_run=False) -> dict:
+               extra_detector=None, allow_dry_run=False, glyph_mode="drop") -> dict:
     clearance = build.load_clearance(clearance_path)
     pages, digests = intake.print_pages(record_paths, clearance, allow_dry_run)
     captures, record_sha = intake.kept_captures(intake_dir, {p["page_id"] for p in pages}, digests, accepted)
     out = Path(out)
     out.mkdir(parents=True)
-    sources = SourcePages(clearance, pdf_dir, glyphs.references(str(reference_fonts)), pages)
+    sources = SourcePages(clearance, pdf_dir, glyphs.references(str(reference_fonts)), pages, glyph_mode)
     rows, reports, drops = {"public": [], "internal": []}, [], Counter()
     for item in captures:
         report = {"capture_sha256": item.sha256, "kind": item.kind, "page_id": item.page_id,
@@ -232,7 +232,10 @@ def build_real(clearance_path, pdf_dir, record_paths, intake_dir, accepted, refe
                    "captures_used": sum("lines_kept" in r for r in reports),
                    "line_drops": dict(sum((Counter(r.get("line_drops", {})) for r in reports), Counter())),
                    "rows": {part: len(v) for part, v in rows.items()},
-                   "rows_by_capture": dict(Counter(r["capture"] for r in every))},
+                   "rows_by_capture": dict(Counter(r["capture"] for r in every)),
+                   **({"rows_with_a_glyph_flag": sum(any(t.startswith("glyph_flag:") for t in r["tags"]) for r in every)}
+                      if glyph_mode == "flag" else {})},
+        **({"glyph_mode": "flag"} if glyph_mode == "flag" else {}),
         "shards": shards, "captures": reports}
     (out / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     return manifest
@@ -248,11 +251,13 @@ def main(argv=None):
     parser.add_argument("--tags", type=Path)
     parser.add_argument("--extra-people-check", action="store_true",
                         help="also run OpenCV's weak detectors (recall unmeasured); they can only add drops")
+    parser.add_argument("--glyph-mode", choices=build.GLYPH_MODES, default="drop",
+                        help="flag: keep lines the glyph check would refuse and tag them glyph_flag (our own renders)")
     a = parser.parse_args(argv)
     accepted = {"script_sha256": a.accepted_intake_sha256, "people_script_sha256": a.accepted_people_sha256}
     manifest = build_real(a.clearance, a.pdf_dir, a.records, a.intake_dir, accepted, a.reference_fonts, a.out,
                           json.loads(a.tags.read_text()) if a.tags else None,
-                          people.OpenCvPeople() if a.extra_people_check else None)
+                          people.OpenCvPeople() if a.extra_people_check else None, glyph_mode=a.glyph_mode)
     print(json.dumps(manifest["totals"], indent=1))
 
 
