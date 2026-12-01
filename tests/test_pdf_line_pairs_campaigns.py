@@ -120,8 +120,15 @@ def test_the_adapter_record_must_pin_its_inputs(tmp_path, changes):
         read(intake_folder(tmp_path, intake.PH1_SCHEMA, PH, **changes), PH)
 
 
+@pytest.mark.parametrize("method", ["qr", "qr_vision", "owner_tie"])
+def test_a_code_tie_or_the_owners_tie_is_taken(tmp_path, method):
+    got = read(intake_folder(tmp_path, intake.PH1_SCHEMA, PH, method=method, name=f"m-{method}"), PH)
+    assert [(c.page_id, c.match_method) for c in got] == [(PH, method)]
+
+
 @pytest.mark.parametrize("changes", [{"method": "manual"}, {"method": "image"}, {"source": "scan:batch-01"},
-                                     {"kind": "scan", "source": "ph1:phone"}], ids=str)
+                                     {"kind": "scan", "source": "ph1:phone"}, {"method": "owner-tie"}, {"method": "Owner_Tie"},
+                                     {"method": "owner_tie ", "source": "ph1:phone"}], ids=str)
 def test_only_code_tied_rows_in_form_are_taken(tmp_path, changes):
     with pytest.raises(ValueError, match="in form"):
         read(intake_folder(tmp_path, intake.PH1_SCHEMA, PH, **changes), PH)
