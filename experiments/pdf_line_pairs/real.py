@@ -68,7 +68,8 @@ class SourcePages:
             document = self.documents[source_id] = {}
             printed = {p["page"] for p in pages if p["source_id"] == source_id}
             checked = build.verified_lines(data, refs, set(entry.get("pages_excluded", [])), None, Counter(), [],
-                                           document, keep_images=printed)
+                                           document, keep_images=printed,
+                                           glyph_scope=clearance.get("glyph_scope", "file"))
             for number, image, lines in checked:
                 if number in printed:               # only printed pages' renders are held
                     self.lines[source_id, number] = (np.asarray(image.convert("L")), lines)

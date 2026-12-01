@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections import Counter, defaultdict
 from functools import lru_cache
 from pathlib import Path
@@ -161,6 +162,17 @@ def pair_verdicts(samples: Samples, refs: References) -> dict:
     return out
 
 
+_STYLE = re.compile(r"(regular|bold|italic|oblique|medium|light|book)$")
+
+
+def family(font_name: str) -> str:
+    """A font name without its subset prefix and style words: coarser than the name, so distrust spreads further."""
+    base = re.sub(r"[^a-z0-9]", "", re.split(r"[-,]", re.sub(r"^[A-Z]{6}\+", "", font_name))[0].lower())
+    while _STYLE.search(base) and _STYLE.sub("", base):
+        base = _STYLE.sub("", base)
+    return base or font_name
+
+
 class FontChecks:
     """The same verdicts for finer units than a font's name, on top of the by-name ones: one file can hold several fonts
     of one name, and only the first SAMPLES shapes of a pair are looked at, so by name alone a faulty font can hide
@@ -168,14 +180,20 @@ class FontChecks:
     each font object on each page (one program can come with two different Unicode maps). These only ever add
     refusals."""
 
-    def __init__(self, refs):
-        self.refs = refs
+    def __init__(self, refs, pages_alone=False):
+        self.refs, self.pages_alone = refs, pages_alone
         self._programs, self._page = Samples(), Samples()
+        self._page_names, self._page_programs = Samples(), Samples()
         self._failed = {"program": {}, "font_object": {}}      # unit -> {key: verdict}
+        if pages_alone:                                        # also each page judged by itself, by name and program
+            self._failed |= {"page_name": {}, "page_program": {}}
 
     def add(self, number, char, shape) -> None:
         self._programs.add(((char.font, char.program), char.text), shape)
         self._page.add(((char.font, char.program, char.face), char.text), shape)
+        if self.pages_alone:
+            self._page_names.add(((char.font,), char.text), shape)
+            self._page_programs.add(((char.font, char.program), char.text), shape)
 
     def _judge(self, unit, samples, where) -> None:
         for (key, char), verdict in pair_verdicts(samples, self.refs).items():
@@ -186,6 +204,10 @@ class FontChecks:
         """A page's font objects are judged, and their samples dropped, when the page ends."""
         self._judge("font_object", self._page, number)
         self._page = Samples()
+        if self.pages_alone:
+            self._judge("page_name", self._page_names, number)
+            self._judge("page_program", self._page_programs, number)
+            self._page_names, self._page_programs = Samples(), Samples()
 
     def finish(self) -> None:
         self._judge("program", self._programs, None)
@@ -209,5 +231,6 @@ class FontChecks:
         return {key[0] for failures in self._failed.values() for _, key, _ in failures}
 
     def report(self) -> list:
-        return [{"unit": unit, "font": key[0], "program_sha256": key[1], "page": where, "char": char, **verdict}
+        return [{"unit": unit, "font": key[0], "program_sha256": key[1] if len(key) > 1 else None, "page": where,
+                 "char": char, **verdict}
                 for unit, failures in self._failed.items() for (where, key, char), verdict in failures.items()]

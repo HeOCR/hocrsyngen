@@ -42,11 +42,21 @@ def sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+# "file": a sure glyph failure rejects the whole document. "family": it rejects the failing font's family instead.
+GLYPH_SCOPES = ("file", "family")
+
+
 def load_clearance(path: Path) -> dict:
     """The list of cleared files. Nothing outside it is opened; NC, ND and unknown licences are refused."""
     data = json.loads(Path(path).read_text(encoding="utf-8"))
     if data.get("schema") != CLEARANCE or not data.get("receipt") or not data.get("files"):
         raise ValueError(f"expected a {CLEARANCE} file with a receipt and files")
+    if data.get("glyph_scope", "file") not in GLYPH_SCOPES:
+        raise ValueError(f"glyph_scope must be one of {GLYPH_SCOPES}")
+    if data.get("glyph_scope") == "family" and (not data.get("glyph_scope_receipt")
+                                                or any(e.get("pages_excluded") for e in data["files"])):
+        raise ValueError("the family glyph scope needs its own receipt, and files with no page left out: pages that "
+                         "must not be used are removed from the file before it gets here")
     seen = set()
     for entry in data["files"]:
         for key in ("file", "sha256", "source_id", "url", "image_licence_basis", "text_licence"):
@@ -72,7 +82,9 @@ def character_map_report(documents: dict) -> dict:
     return {"documents": len(documents), "documents_rejected": len(rejected), "rejected_documents_fonts": rejected,
             "lines_reaching_the_check": candidates, "lines_dropped": dropped,
             "share_dropped": round(dropped / candidates, 4) if candidates else None,
-            "lines_dropped_by_font": dict(by_font), "punctuation_checked": False}
+            "lines_dropped_by_font": dict(by_font), "punctuation_checked": False,
+            "font_families_dropped": {k: d["font_families_dropped"] for k, d in documents.items()
+                                      if d.get("font_families_dropped")}}
 
 
 def builder_pins(reference_fonts) -> dict:
@@ -94,14 +106,23 @@ def page_image(pdf: bytes, number: int):
 
 
 def verified_lines(pdf: bytes, refs, excluded, max_pages, stats: Counter, pages_report: list, document: dict,
-                   keep_images=frozenset()):
+                   keep_images=frozenset(), glyph_scope="file"):
     """[(page number, clean render or None, [(line, pixel box)])] after every check, with no lines when the document is
     rejected. A render is returned only for the page numbers in `keep_images`: a page is about 26 MB, so no other
-    render outlives its own page."""
+    render outlives its own page.
+
+    glyph_scope "family" needs every page of the file, since the file is the group that shares the verdicts. A failure
+    at any level counts with a single use (the group may be what is left of a larger file, so uses can't be counted on),
+    each page is also judged by itself, and instead of the document, the failing font's whole family is dropped from
+    every page. It keeps lines that the "file" scope refuses, a wrong punctuation mark among them."""
+    if glyph_scope not in GLYPH_SCOPES:
+        raise ValueError(f"glyph_scope must be one of {GLYPH_SCOPES}")
+    if glyph_scope == "family" and (excluded or max_pages is not None):
+        raise ValueError("the family glyph scope takes the whole file: no page left out and no page limit")
     with pdfium.PdfDocument(pdf) as doc:
         count = len(doc)
     samples, staged = glyphs.Samples(), []
-    checks = glyphs.FontChecks(refs)
+    checks = glyphs.FontChecks(refs, pages_alone=glyph_scope == "family")
     odd = set()                         # kept lines with a glyph that fails on its own, by id()
     for number in range(count if max_pages is None else min(count, max_pages)):
         report = {"page": number + 1, "lines_found": 0, "lines_kept": 0, "drops": Counter()}
@@ -144,7 +165,10 @@ def verified_lines(pdf: bytes, refs, excluded, max_pages, stats: Counter, pages_
     wrong, words = verify.final_letter_errors(line.text for _, _, kept, _ in staged for line, _ in kept)
     reasons = []
     checks.finish()
-    if any(v["uses"] >= glyphs.SURE_USES for v in failed.values()) or checks.sure():
+    dropped_families = set()
+    if glyph_scope == "family":
+        dropped_families = {glyphs.family(name) for name in {font for font, _ in failed} | checks.failing_names()}
+    elif any(v["uses"] >= glyphs.SURE_USES for v in failed.values()) or checks.sure():
         reasons.append("glyph_disagrees_with_layer")
     if verify.finals_fail(wrong, words):
         reasons.append("final_letters_misplaced")
@@ -164,7 +188,8 @@ def verified_lines(pdf: bytes, refs, excluded, max_pages, stats: Counter, pages_
     examined = [r["page"] for r in pages_report if r.get("refused") != "excluded_page"]
     # the scope of the document verdicts: they rest on these pages' evidence and no other
     document.update(pages_in_file=count, pages_examined=examined, pages_examined_count=len(examined),
-                    verdict_scope="every_page" if len(examined) == count else "listed_pages_only")
+                    verdict_scope="every_page" if len(examined) == count else "listed_pages_only",
+                    glyph_scope=glyph_scope, font_families_dropped=sorted(dropped_families))
     document.update(glyph_check_lines_dropped=sum(by_font.values()), glyph_check_lines_dropped_by_font=dict(by_font),
                     pairs_tested=len(verdicts), pairs_failed=[{"font": f, "char": c, **v} for (f, c), v in failed.items()],
                     embedded_font_pairs_failed=checks.report(), final_letter_errors=wrong, hebrew_words=words, rejected=reasons, lines_after_geometry=before)
@@ -172,6 +197,11 @@ def verified_lines(pdf: bytes, refs, excluded, max_pages, stats: Counter, pages_
     for number, image, kept, report in staged:
         good = [] if reasons else [row for row in kept if not failing(number, row[0])]
         report["drops"]["document_rejected" if reasons else "glyph_pair_failed"] += len(kept) - len(good)
+        if dropped_families:
+            left = [row for row in good if not {glyphs.family(c.font) for c in row[0].ink} & dropped_families]
+            if len(left) < len(good):
+                report["drops"]["glyph_family_dropped"] += len(good) - len(left)
+                good = left
         alone = [row for row in good if id(row[0]) in odd]        # a line drop only: no pair or file verdict changes
         if alone:
             report["drops"]["glyph_instance_failed"] += len(alone)
@@ -252,7 +282,7 @@ def build(clearance_path, pdf_dir, out, reference_fonts, calibration=None, varia
         pages_report = []
         document = documents[entry["source_id"]] = {}
         pages = verified_lines(inputs[entry["source_id"]], refs, set(entry.get("pages_excluded", [])), max_pages,
-                               stats, pages_report, document)
+                               stats, pages_report, document, glyph_scope=clearance.get("glyph_scope", "file"))
         public = entry["image_licence_basis"] in PUBLIC_IMAGE and entry["text_licence"] in PUBLIC_TEXT
         by_page = {r["page"]: r for r in pages_report}
         for number, _, lines in pages:
