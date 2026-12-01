@@ -107,8 +107,11 @@ def page_image(pdf: bytes, number: int):
     return Image.fromarray(verify.render_pair(pdf, number - 1)[0].astype("uint8"))
 
 
+GLYPH_MODES = ("drop", "flag")
+
+
 def verified_lines(pdf: bytes, refs, excluded, max_pages, stats: Counter, pages_report: list, document: dict,
-                   keep_images=frozenset(), glyph_scope="file"):
+                   keep_images=frozenset(), glyph_scope="file", glyph_mode="drop"):
     """[(page number, clean render or None, [(line, pixel box)])] after every check, with no lines when the document is
     rejected. A render is returned only for the page numbers in `keep_images`: a page is about 26 MB, so no other
     render outlives its own page.
@@ -116,7 +119,13 @@ def verified_lines(pdf: bytes, refs, excluded, max_pages, stats: Counter, pages_
     glyph_scope "family" needs every page of the file, since the file is the group that shares the verdicts. A failure
     at any level counts with a single use (the group may be what is left of a larger file, so uses can't be counted on),
     each page is also judged by itself, and instead of the document, the failing font's whole family is dropped from
-    every page. It keeps lines that the "file" scope refuses, a wrong punctuation mark among them."""
+    every page. It keeps lines that the "file" scope refuses, a wrong punctuation mark among them.
+
+    glyph_mode "flag" (for our own renders, whose text is known) keeps every line the glyph check would have refused, at
+    any level, and tags it: line.glyph_flags is a list of "pair", "family", "instance" and "file". Nothing else changes:
+    a document the final-letter check rejects is still rejected. The default, "drop", is the behaviour before this mode."""
+    if glyph_mode not in GLYPH_MODES:
+        raise ValueError(f"glyph_mode must be one of {GLYPH_MODES}")
     if glyph_scope not in GLYPH_SCOPES:
         raise ValueError(f"glyph_scope must be one of {GLYPH_SCOPES}")
     if glyph_scope == "family" and (excluded or max_pages is not None):
@@ -167,11 +176,14 @@ def verified_lines(pdf: bytes, refs, excluded, max_pages, stats: Counter, pages_
     wrong, words = verify.final_letter_errors(line.text for _, _, kept, _ in staged for line, _ in kept)
     reasons = []
     checks.finish()
-    dropped_families = set()
+    dropped_families, file_flag = set(), False
     if glyph_scope == "family":
         dropped_families = {glyphs.family(name) for name in {font for font, _ in failed} | checks.failing_names()}
     elif any(v["uses"] >= glyphs.SURE_USES for v in failed.values()) or checks.sure():
-        reasons.append("glyph_disagrees_with_layer")
+        if glyph_mode == "flag":
+            file_flag = True
+        else:
+            reasons.append("glyph_disagrees_with_layer")
     if verify.finals_fail(wrong, words):
         reasons.append("final_letters_misplaced")
     before = sum(len(kept) for _, _, kept, _ in staged)
@@ -183,7 +195,7 @@ def verified_lines(pdf: bytes, refs, excluded, max_pages, stats: Counter, pages_
     by_font = Counter()
     for number, _, kept, _ in staged:
         for line, _ in kept:
-            if "glyph_disagrees_with_layer" in reasons:
+            if "glyph_disagrees_with_layer" in reasons or (file_flag and not reasons):
                 by_font.update([",".join(every_failing)])
             elif not reasons and failing(number, line):
                 by_font.update([",".join(failing(number, line))])
@@ -197,6 +209,27 @@ def verified_lines(pdf: bytes, refs, excluded, max_pages, stats: Counter, pages_
                     pairs_tested=len(verdicts), pairs_failed=[{"font": f, "char": c, **v} for (f, c), v in failed.items()],
                     embedded_font_pairs_failed=checks.report(), final_letter_errors=wrong, hebrew_words=words, rejected=reasons, lines_after_geometry=before)
     out = []
+    if glyph_mode == "flag":
+        flagged = Counter()
+        for number, image, kept, report in staged:
+            good = [] if reasons else list(kept)
+            if reasons:
+                report["drops"]["document_rejected"] += len(kept)
+            for line, _ in good:
+                kinds = [k for k, hit in (("file", file_flag), ("pair", bool(failing(number, line))),
+                                          ("family", bool({glyphs.family(c.font) for c in line.ink} & dropped_families)),
+                                          ("instance", id(line) in odd)) if hit]
+                if kinds:
+                    line.glyph_flags = kinds
+                    flagged.update(kinds)
+                    report.setdefault("flags", Counter()).update(kinds)
+            report["lines_kept"] = len(good)
+            out.append((number, image, good))
+        document.update(glyph_mode="flag", glyph_flagged=dict(flagged), glyph_check_lines_flagged_by_font=dict(by_font),
+                        glyph_check_lines_dropped=0, glyph_check_lines_dropped_by_font={},
+                        glyph_file_verdict_would_reject=file_flag)
+        stats["documents_rejected"] += bool(reasons)
+        return out
     for number, image, kept, report in staged:
         good = [] if reasons else [row for row in kept if not failing(number, row[0])]
         report["drops"]["document_rejected" if reasons else "glyph_pair_failed"] += len(kept) - len(good)
@@ -248,7 +281,8 @@ def make_row(ident, png, line, box, entry, number, variant, captured, params) ->
             "source_id": entry["source_id"], "scan_url": entry["url"], "scan_digest": digest, "scan_page": number,
             "transcription_id": f"pdf-text-layer:{entry['source_id']}", "transcription_sha256": digest,
             "source_pdf_sha256": digest, "source_url": entry["url"], "capture": captured, "image_sha256": sha(png),
-            "tags": ["born_digital_pdf", f"capture:{variant}"], "image_licence_basis": entry["image_licence_basis"],
+            "tags": ["born_digital_pdf", f"capture:{variant}", *(f"glyph_flag:{k}" for k in getattr(line, "glyph_flags", ()))],
+            "image_licence_basis": entry["image_licence_basis"],
             "text_licence": entry["text_licence"], "privacy_gate": entry.get("privacy_gate"), "variant": variant,
             "capture_params": json.dumps(params, sort_keys=True)}
 
@@ -268,7 +302,7 @@ def write_shards(out: Path, part: str, rows: list) -> dict:
 
 
 def build(clearance_path, pdf_dir, out, reference_fonts, calibration=None, variants=capture.VARIANTS, max_pages=None,
-          tags=None) -> dict:
+          tags=None, glyph_mode="drop") -> dict:
     clearance = load_clearance(clearance_path)
     fits = capture.load_phone_fits(calibration)
     needs_fit = {"phone_flat", "phone_oblique", "whatsapp"} & set(variants)
@@ -288,7 +322,8 @@ def build(clearance_path, pdf_dir, out, reference_fonts, calibration=None, varia
         pages_report = []
         document = documents[entry["source_id"]] = {}
         pages = verified_lines(inputs[entry["source_id"]], refs, set(entry.get("pages_excluded", [])), max_pages,
-                               stats, pages_report, document, glyph_scope=clearance.get("glyph_scope", "file"))
+                               stats, pages_report, document, glyph_scope=clearance.get("glyph_scope", "file"),
+                               glyph_mode=glyph_mode)
         public = entry["image_licence_basis"] in PUBLIC_IMAGE and entry["text_licence"] in PUBLIC_TEXT
         by_page = {r["page"]: r for r in pages_report}
         for number, _, lines in pages:
@@ -322,7 +357,9 @@ def build(clearance_path, pdf_dir, out, reference_fonts, calibration=None, varia
                    "rows_by_variant": dict(Counter(r["variant"] for r in every)),
                    "crop_drops": dict(sum((p.get("crop_drops", Counter()) for p in pages_all), Counter())),
                    "variant_pages_held": dict(Counter(v for p in pages_all for v in p.get("variants_held", {}))),
-                   **stats},
+                   **({"glyph_flags": dict(sum((Counter(d.get("glyph_flagged", {})) for d in documents.values()), Counter()))}
+                      if glyph_mode == "flag" else {}), **stats},
+        **({"glyph_mode": "flag"} if glyph_mode == "flag" else {}),
         "shards": shards, "pages": report}
     (out / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     return manifest
@@ -339,9 +376,11 @@ def main(argv=None):
     parser.add_argument("--variants", default=",".join(capture.VARIANTS))
     parser.add_argument("--max-pages", type=int)
     parser.add_argument("--tags", type=Path, help="JSON list of private tags, written to the sidecar only")
+    parser.add_argument("--glyph-mode", choices=GLYPH_MODES, default="drop",
+                        help="flag: keep lines the glyph check would refuse and tag them glyph_flag (our own renders)")
     a = parser.parse_args(argv)
     manifest = build(a.clearance, a.pdf_dir, a.out, a.reference_fonts, a.calibration, tuple(a.variants.split(",")),
-                     a.max_pages, json.loads(a.tags.read_text()) if a.tags else None)
+                     a.max_pages, json.loads(a.tags.read_text()) if a.tags else None, a.glyph_mode)
     print(json.dumps(manifest["totals"], indent=1))
 
 
