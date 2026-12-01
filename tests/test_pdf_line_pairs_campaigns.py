@@ -75,7 +75,7 @@ def test_a_printed_code_of_the_second_campaign_is_read_and_accepted():
 
 ACCEPTED = {"script_sha256": "1" * 64, "people_script_sha256": "2" * 64}
 PINS = {**{k: "3" * 64 for k in intake.PH1_PINNED}, **{k: ["4" * 64] for k in intake.PH1_PINNED_LISTS},
-        "collection_record_sha256": None}
+        "consent_record_sha256": "3" * 64, "collection_record_sha256": None}
 
 
 def intake_folder(tmp_path, schema, page_id, kind="scan", source=None, method="qr", name="in", **changes):
@@ -111,8 +111,8 @@ def test_each_campaigns_captures_come_in_its_own_record(tmp_path):
 
 
 @pytest.mark.parametrize("changes", [
-    {"capture_list_sha256": "ABSENT"}, {"train_list_sha256": "x"}, {"consent_record_sha256": None},
-    {"clean_exclusions_sha256": "ABSENT"}, {"stage_manifests_sha256": []}, {"ph1_intake_sha256": "4" * 64},
+    {"capture_list_sha256": "ABSENT"}, {"train_list_sha256": "x"}, {"consent_record_sha256": "x"},
+    {"consent_record_sha256": "ABSENT"}, {"clean_exclusions_sha256": "ABSENT"}, {"stage_manifests_sha256": []}, {"ph1_intake_sha256": "4" * 64},
     {"collection_record_sha256": "ABSENT"}, {"collection_record_sha256": "x"},
 ], ids=lambda c: next(iter(c)))
 def test_the_adapter_record_must_pin_its_inputs(tmp_path, changes):
@@ -120,8 +120,21 @@ def test_the_adapter_record_must_pin_its_inputs(tmp_path, changes):
         read(intake_folder(tmp_path, intake.PH1_SCHEMA, PH, **changes), PH)
 
 
+@pytest.mark.parametrize("method", ["qr", "qr_vision", "owner_tie", "ops_visual"])
+def test_a_code_tie_or_the_owners_tie_is_taken(tmp_path, method):
+    got = read(intake_folder(tmp_path, intake.PH1_SCHEMA, PH, method=method, name=f"m-{method}"), PH)
+    assert [(c.page_id, c.match_method) for c in got] == [(PH, method)]
+
+
+def test_the_consent_record_sha_is_optional_but_in_form(tmp_path):
+    for n, value in enumerate((None, "7" * 64)):
+        got = read(intake_folder(tmp_path, intake.PH1_SCHEMA, PH, consent_record_sha256=value, name=f"c-{n}"), PH)
+        assert [c.page_id for c in got] == [PH]
+
+
 @pytest.mark.parametrize("changes", [{"method": "manual"}, {"method": "image"}, {"source": "scan:batch-01"},
-                                     {"kind": "scan", "source": "ph1:phone"}], ids=str)
+                                     {"kind": "scan", "source": "ph1:phone"}, {"method": "owner-tie"}, {"method": "Owner_Tie"}, {"method": "ops-visual"}, {"method": "visual"},
+                                     {"method": "owner_tie ", "source": "ph1:phone"}], ids=str)
 def test_only_code_tied_rows_in_form_are_taken(tmp_path, changes):
     with pytest.raises(ValueError, match="in form"):
         read(intake_folder(tmp_path, intake.PH1_SCHEMA, PH, **changes), PH)
