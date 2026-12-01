@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 import pypdfium2 as pdfium
 import pypdfium2.raw as C
 
+from . import pointed as points
 from .order import clean_chars, collapse, has_text, is_pointed, to_logical
 
 SPLIT_EM = 1.0          # a wider gap ends the line: a column, a table cell, a margin heading
@@ -188,8 +189,106 @@ def _judge(line: Line):
     return None
 
 
-def page_lines(page) -> list[Line]:
+def _judge_pointed(line: Line):
+    """The letters are judged as any line is; the points are placed on them afterwards (pointed.py)."""
+    marks = [c for c in line.ink if points.is_mark(c.text)]
+    if any("\ufb1d" <= c.text <= "\ufb4f" for c in line.ink):
+        return "composed_glyph"             # one drawn glyph for a letter and its point: the two can't be placed
+    if any(c.text not in points.MARKS for c in marks):
+        return "unsupported_mark"
+    bare = Line([c for c in line.chars if not points.is_mark(c.text)],
+                ink=[c for c in line.ink if not points.is_mark(c.text)])
+    if not bare.ink:
+        return "orphan_mark"
+    order = sorted(c.index for c in line.chars)
+    if any(b - a > READER_GAP for a, b in zip(order, order[1:])):
+        return "reader_order_gap"
+    # copies numbered one after another, so that the points leave no holes in the letters' reader order
+    ranks = {index: rank for rank, index in enumerate(sorted(c.index for c in bare.chars))}
+    squeezed = [Char(**{**c.__dict__, "index": ranks[c.index]}) for c in bare.chars]
+    skeleton = Line(squeezed, ink=[c for c in squeezed if not c.text.isspace() and clean_chars(c.text)])
+    reason = _judge(skeleton)
+    if reason:
+        return reason
+    letters = [c for c in bare.ink if points.HEBREW.match(c.text)]
+    refusal = points.font_refusal({c.font for c in line.ink})
+    if refusal:
+        return refusal
+    if points.has_no_own_box(marks, letters):
+        return "mark_has_no_own_box"
+    taken, reason = points.attach(letters, marks)
+    if reason:
+        return reason
+    for at, found in taken.items():
+        reason = points.legal(letters[at].text, [m.text for m in found])
+        reason = reason or next((r for r in (points.place_refusal(letters[at], m) for m in found) if r), None)
+        if reason:
+            return reason
+    text = points.label(unicodedata.normalize("NFD", skeleton.text), letters, taken)
+    if text is None:
+        return "order_unverified"
+    line.text = text
+    return None
+
+
+def _with_points(chars) -> list[Line]:
+    """Lines made from everything but the points, each point then given to the one line that has a letter for it; a
+    point that no line, or more than one, could take stays a piece of its own."""
+    lines = _lines([c for c in chars if not points.is_mark(c.text)])
+    loose = []
+    for mark in (c for c in chars if points.is_mark(c.text)):
+        x = (mark.box[0] + mark.box[2]) / 2
+        reach = points.LIMITS["holam_slack"]
+        homes = [line for line in lines if any(
+            points.HEBREW.match(c.text) and c.loose[0] - reach * c.em <= x <= c.loose[2] + .02 * c.em
+            and abs(mark.origin[1] - c.origin[1]) <= points.LIMITS["row_reach"] * c.em for c in line.ink)]
+        if len(homes) == 1:
+            homes[0].chars.append(mark)
+            homes[0].ink.append(mark)
+        else:
+            loose.append(Line([mark], ink=[mark], reason="orphan_mark"))
+    near = set()
+    for stray in loose:
+        x, y = (stray.ink[0].box[0] + stray.ink[0].box[2]) / 2, (stray.ink[0].box[1] + stray.ink[0].box[3]) / 2
+        for at, line in enumerate(lines):
+            box, em = line.box, max(c.em for c in line.ink)
+            if box[0] - .3 * em <= x <= box[2] + .3 * em and box[1] - .8 * em <= y <= box[3] + .8 * em:
+                near.add(at)
+    for line in lines:
+        if any(points.is_mark(c.text) for c in line.ink):
+            line.text, line.reason = None, None
+            line.reason = _judge_pointed(line)
+    for at in near:                     # a point beside the line that it couldn't take might be its own: refuse it
+        lines[at].text, lines[at].reason = None, lines[at].reason or "mark_nearby"
+    return _refuse_fragments(lines + loose)
+
+
+def _refuse_fragments(pieces):
+    """A piece close beside a refused pointed piece, on its row, may be a part cut off the same line: it goes too, and so
+    does whatever is close beside it."""
+    bad = [p for p in pieces if p.reason and any(points.is_mark(c.text) for c in p.ink)]
+    while bad:
+        gone = bad.pop()
+        for other in pieces:
+            if other.reason:
+                continue
+            em = max(c.em for c in other.ink)
+            gap = max(gone.box[0] - other.box[2], other.box[0] - gone.box[2])
+            level = min(abs(a.origin[1] - b.origin[1]) for a in other.ink for b in gone.ink) <= points.LIMITS["row_reach"] * em
+            if level and gap <= points.LIMITS["fragment_gap"] * em:
+                other.text, other.reason = None, "beside_refused_pointed"
+                bad.append(other)
+    return pieces
+
+
+def page_lines(page, pointed: bool = False) -> list[Line]:
+    """With `pointed`, pointed lines are placed and checked (pointed.py); without it they are refused as `pointed`."""
     chars = _dedupe(page_chars(page))
+    lines = _with_points(chars) if pointed else _lines(chars)
+    return sorted(lines, key=lambda l: (-l.box[3], -l.box[2]))
+
+
+def _lines(chars) -> list[Line]:
     lines = []
     for row in _baselines(chars):
         for segment in _segments(row):
@@ -199,4 +298,4 @@ def page_lines(page) -> list[Line]:
             line = Line(segment, ink=ink)
             line.reason = _judge(line)
             lines.append(line)
-    return sorted(lines, key=lambda l: (-l.box[3], -l.box[2]))
+    return lines

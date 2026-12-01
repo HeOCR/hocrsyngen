@@ -20,7 +20,7 @@ import pyarrow.parquet as pq
 import pypdfium2 as pdfium
 from PIL import Image
 
-from . import capture, extract, glyphs, verify
+from . import capture, extract, glyphs, pointed as points, verify
 
 CLEARANCE = "pdf_line_pairs.clearance.v1"
 PUBLIC_IMAGE = {"pd_il", "cc0", "cc_by", "cc_by_sa"}
@@ -47,6 +47,8 @@ def load_clearance(path: Path) -> dict:
     data = json.loads(Path(path).read_text(encoding="utf-8"))
     if data.get("schema") != CLEARANCE or not data.get("receipt") or not data.get("files"):
         raise ValueError(f"expected a {CLEARANCE} file with a receipt and files")
+    if type(data.get("pointed_lines", False)) is not bool:
+        raise ValueError("pointed_lines must be true or false")
     seen = set()
     for entry in data["files"]:
         for key in ("file", "sha256", "source_id", "url", "image_licence_basis", "text_licence"):
@@ -60,6 +62,11 @@ def load_clearance(path: Path) -> dict:
             raise ValueError("source ids must be unique and file names must be plain names")
         seen.add(entry["source_id"])
     return data
+
+
+def asks_pointed(clearance: dict) -> bool:
+    """Pointed lines are taken only when the clearance itself says so, so a screen and the run after it agree."""
+    return clearance.get("pointed_lines") is True
 
 
 def character_map_report(documents: dict) -> dict:
@@ -94,7 +101,7 @@ def page_image(pdf: bytes, number: int):
 
 
 def verified_lines(pdf: bytes, refs, excluded, max_pages, stats: Counter, pages_report: list, document: dict,
-                   keep_images=frozenset()):
+                   keep_images=frozenset(), pointed=False):
     """[(page number, clean render or None, [(line, pixel box)])] after every check, with no lines when the document is
     rejected. A render is returned only for the page numbers in `keep_images`: a page is about 26 MB, so no other
     render outlives its own page."""
@@ -109,7 +116,7 @@ def verified_lines(pdf: bytes, refs, excluded, max_pages, stats: Counter, pages_
             continue
         with pdfium.PdfDocument(pdf) as doc:
             refusal = extract.page_refusal(doc[number])
-            lines = [] if refusal else extract.page_lines(doc[number])
+            lines = [] if refusal else extract.page_lines(doc[number], pointed)
         if refusal:
             report["refused"] = refusal
             continue
@@ -121,6 +128,8 @@ def verified_lines(pdf: bytes, refs, excluded, max_pages, stats: Counter, pages_
             reason, box = line.reason, None
             if reason is None:
                 box, reason = verify.geometry_check(line, lines[:i] + lines[i + 1:], full, bare, to_pixel)
+            if reason is None and pointed:
+                reason = points.ink_refusal(line, changed, to_pixel)
             if reason:
                 report["drops"][reason] += 1
                 continue
@@ -135,7 +144,8 @@ def verified_lines(pdf: bytes, refs, excluded, max_pages, stats: Counter, pages_
         del full, bare, changed
     verdicts = glyphs.pair_verdicts(samples, refs)
     failed = {pair: v for pair, v in verdicts.items() if v["fails"]}
-    wrong, words = verify.final_letter_errors(line.text for _, _, kept, _ in staged for line, _ in kept)
+    wrong, words = verify.final_letter_errors(points.strip_marks(line.text)
+                                             for _, _, kept, _ in staged for line, _ in kept)
     reasons = []
     if any(v["uses"] >= glyphs.SURE_USES for v in failed.values()):
         reasons.append("glyph_disagrees_with_layer")
@@ -238,7 +248,7 @@ def build(clearance_path, pdf_dir, out, reference_fonts, calibration=None, varia
         pages_report = []
         document = documents[entry["source_id"]] = {}
         pages = verified_lines(inputs[entry["source_id"]], refs, set(entry.get("pages_excluded", [])), max_pages,
-                               stats, pages_report, document)
+                               stats, pages_report, document, pointed=asks_pointed(clearance))
         public = entry["image_licence_basis"] in PUBLIC_IMAGE and entry["text_licence"] in PUBLIC_TEXT
         by_page = {r["page"]: r for r in pages_report}
         for number, _, lines in pages:
