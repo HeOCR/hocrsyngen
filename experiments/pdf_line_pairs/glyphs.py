@@ -114,6 +114,20 @@ def reference_files(font_dir) -> list[Path]:
     return [found[n] for n in sorted(PINS)]
 
 
+def instance_fails(refs, char, shape) -> bool:
+    """Whether one drawn glyph fails the comparison on its own, by pair_verdicts' margin and floor. A pair's verdict is
+    the median of a few sampled shapes, so a wrong glyph inside a passing pair is outvoted; this looks at every one.
+    A character the references can't compare doesn't fail here, as in pair_verdicts; a glyph with too little ink to
+    compare does."""
+    if char not in refs.table:
+        return False
+    if shape is None:
+        return True
+    scores = refs.scores(shape)
+    rival = max(v for c, v in scores.items() if c != char)
+    return scores[char] - rival < -MARGIN or scores[char] < FLOOR
+
+
 class Samples:
     """The shapes the verdicts need, in bounded memory: the first SAMPLES per (font, character), and how often each
     pair was used. A long document has millions of glyphs."""

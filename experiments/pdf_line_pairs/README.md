@@ -58,6 +58,10 @@ Nothing is kept or dropped because a model can or can't read it, and `ocr_text` 
   manifest and screen reports, under `character_map_check`, the documents it rejected and the lines it dropped, with
   font names and the share. **It leans to conventional typefaces:** unusual ones are likelier to be rejected.
   **Punctuation isn't compared,** so a sample audit has to cover it.
+- **Every letter and digit is also compared on its own,** with the same margin and floor and no sample cap; a line with
+  any glyph that fails by itself is dropped (`glyph_instance_failed`), and so is one with a glyph too faint to compare.
+  A pair's verdict is a median, which outvotes a few wrong glyphs, as when one font's map sends two glyphs to one
+  character. This is a line drop only: pair verdicts and file rejection don't change.
 - **A font's name doesn't identify it.** One file can hold several fonts of one name, and only the first 12 shapes of
   a pair are compared, so the same comparison also runs per embedded font program over the checked pages, and per font
   object on each page (one program can come with two Unicode maps). A pair failing at any of the three levels drops its
