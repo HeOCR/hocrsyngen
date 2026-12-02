@@ -54,10 +54,11 @@ class Page:
         if cur: lines.append(" ".join(cur))
         return lines
     def checkbox(s, x, y, size, state):
-        """a printed box (right edge x, top y, side size); state 'empty' | 'ticked' (a check or a cross). Recorded as a non-text MARK, never as text."""
+        """a printed box (right edge x, top y, side size); state 'empty' | 'ticked' (drawn as a check or a cross, recorded as 'check' or 'cross'). Recorded as a non-text MARK, never as text."""
         l, t, r_, b = x - size, y, x, y + size; w = max(2, int(size / 10)); s.d.rectangle([l, t, r_, b], outline=s.ink, width=w)
-        if state == "ticked":
-            if s.r.random() < .5: s.d.line([(l + size * .2, t + size * .55), (l + size * .42, t + size * .8), (l + size * .85, t + size * .15)], fill=s.ink, width=w + 1)
+        if state == "ticked": state = s.r.choice(["check", "cross"])        # recorded as two states
+        if state != "empty":
+            if state == "check": s.d.line([(l + size * .2, t + size * .55), (l + size * .42, t + size * .8), (l + size * .85, t + size * .15)], fill=s.ink, width=w + 1)
             else: s.d.line([(l + size * .2, t + size * .2), (r_ - size * .2, b - size * .2)], fill=s.ink, width=w + 1); s.d.line([(l + size * .2, b - size * .2), (r_ - size * .2, t + size * .2)], fill=s.ink, width=w + 1)
         s.marks.append({"kind": "checkbox", "state": state, "box": [l, t, r_, b]}); return [l, t, r_, b]
     def hline(s, x1, x2, y, th=2):
