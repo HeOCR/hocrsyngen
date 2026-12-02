@@ -1,12 +1,12 @@
 """Phone-camera damage v2 (synth-gen): real size classes, pages filling the frame, several bend types, exposure like a phone (paper bright, dim = noise/cast/blur), contrast floor, backgrounds from TRAIN captures.
 Warp is in BASE page units (flat/<id>.png coordinates); the flat page is upscaled internally when the frame needs more pixels."""
-import glob, math, numpy as np, cv2
+import os, glob, math, numpy as np, cv2
 from pathlib import Path
 from damage import homography, rotate_cw, rot_point, encode_jpeg
 _BANK = None
 def bank():
     global _BANK, _NAMES
-    if _BANK is None: _NAMES = [Path(f).name for f in sorted(glob.glob(str(Path(__file__).parent / "bg-bank/*.png")))]; _BANK = [cv2.imread(f"{Path(__file__).parent}/bg-bank/{n}") for n in _NAMES]
+    if _BANK is None: _NAMES = [Path(f).name for f in sorted(glob.glob(str(Path(os.environ.get("BG_BANK") or Path(__file__).parent / "bg-bank") / "*.png")))]; _BANK = [cv2.imread(f"{os.environ.get('BG_BANK') or Path(__file__).parent / 'bg-bank'}/{n}") for n in _NAMES]
     return _BANK
 class Warp2:
     def __init__(s, W, H, Hm, bends):
