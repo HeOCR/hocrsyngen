@@ -66,7 +66,7 @@ def make(args):
         for t in p.tables:
             tables.append({"id": t["id"], "style": t["style"], "n_rows": t["n_rows"], "n_cols": t["n_cols"], "polygon": poly_of(w, k, Wo0, Ho0, t["box"], 2),
                            "cells": [{"row": c["row"], "col": c["col"], "rowspan": c["rowspan"], "colspan": c["colspan"], "quad": rnd(quad_of(w, k, Wo0, Ho0, c["box"]))} for c in t["cells"]]})
-        marks = [{"kind": m_["kind"], "state": m_["state"], "polygon": poly_of(w, k, Wo0, Ho0, m_["box"], 2), "text": None} for m_ in getattr(p, "marks", [])]
+        marks = [{"kind": m_["kind"], "state": m_["state"], "polygon": poly_of(w, k, Wo0, Ho0, m_["box"], 2), "text": None, "line_id": (f"{pid}-L{m_['item']:03d}" if "item" in m_ else None), "char_pos_in_line_text": m_.get("char_pos")} for m_ in getattr(p, "marks", [])]
         rules = []
         for ru in p.rules:
             a = D.rot_point(*[float(v) for v in w.fwd(np.array(ru["p1"][0]), np.array(ru["p1"][1]))], Wo0, Ho0, k); b = D.rot_point(*[float(v) for v in w.fwd(np.array(ru["p2"][0]), np.array(ru["p2"][1]))], Wo0, Ho0, k)

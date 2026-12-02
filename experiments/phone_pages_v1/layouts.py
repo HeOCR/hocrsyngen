@@ -120,6 +120,9 @@ def L_checkform(p):
             if r.random() < .15: p.put(r.choice(T.SAMECH_MEM) + " " + r.choice(T.SAMECH_MEM), xr, y + size * 1.1, hd, int(size * 1.1)); y += size * 2.0; continue
             state = r.choice(["empty", "empty", "ticked"]); bx = p.checkbox(xr, y + size * .15, size * .9, state)
             lab = r.choice([r.choice(T.CHECK_LABELS), T.lone_sentence(r), T.heading(r)]); it = p.put(lab, bx[0] - size * .6, y + size, body, size, anchor="r", maxw=w - size * 2)
+            if it and r.random() < .5:                                   # the printed box stands inside the line's polygon (at the start of the line in reading order); the line's text has no box character
+                it["box"] = [min(it["box"][0], bx[0]), min(it["box"][1], bx[1]), max(it["box"][2], bx[2]), max(it["box"][3], bx[3])]
+                p.marks[-1]["item"] = len(p.items) - 1; p.marks[-1]["char_pos"] = 0
             if it and r.random() < .25: p.put(T.shortfig(r), it["box"][0] - size * .5, y + size, body, size, anchor="r", maxw=size * 4)
             y += size * 1.9
 def L_figures(p):
