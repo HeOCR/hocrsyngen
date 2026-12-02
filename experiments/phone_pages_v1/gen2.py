@@ -34,8 +34,8 @@ def make(args):
         Ho0, Wo0 = img.shape[:2]
         k = 0
         if os.environ.get('HELD_ROT_FROM'): k = (1 if seed % 2 else 2) if seed >= int(os.environ['HELD_ROT_FROM']) else 0
-        elif level == "strong" and r.random() < .30: k = r.choice([1, 2, 3])
-        elif level == "mild" and r.random() < .06: k = r.choice([1, 3])
+        elif level == "strong" and r.random() < float(os.environ.get('ROT_STRONG', .30)): k = r.choice([1, 2, 3])
+        elif level == "mild" and r.random() < float(os.environ.get('ROT_MILD', .06)): k = r.choice([1, 3])
         if k: img = D.rotate_cw(img, k)
         Ho, Wo = img.shape[:2]
         tag = {0: None, 1: 8, 2: 3, 3: 6}[k] if (k and r.random() < .6) else None

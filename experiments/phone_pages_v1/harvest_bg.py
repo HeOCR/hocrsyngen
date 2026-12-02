@@ -2,7 +2,7 @@
 python3 harvest_bg.py CAPTURE_DIR [CAPTURE_DIR ...] --exclude-ids EXCLUDE.jsonl [--out bg-bank]
 The builder REFUSES any capture whose id (file stem) is in EXCLUDE.jsonl (one JSON object per line with a "capture_id" key: the held-out/test capture list, e.g. the VAL-100 capture
 list, the same ids exclude_test_pages.py reads). --exclude-ids is required. Patches are named <capture stem>_<k>.png so the source of every patch stays traceable.
-Before any release, view the patches once: keep only plain surface (desk, floor, cloth, paper edge); drop any with a person, a name, a screen, readable text or a private object."""
+Patches with edge detail (printed text, paper edges) are refused by a Laplacian-variance filter, but still view the patches once: keep only plain surface (desk, floor, cloth, paper edge); drop any with a person, a name, a screen, readable text or a private object."""
 import argparse, json, sys
 from pathlib import Path
 import cv2, numpy as np
@@ -21,5 +21,5 @@ for p in sorted(q for d in a.dirs for q in Path(d).rglob("*.jpg")):
     for k in range(3):
         i = np.random.RandomState(int(__import__("hashlib").md5(p.name.encode()).hexdigest(), 16) % 2 ** 31 + k).randint(len(ys)); y, x = ys[i], xs[i]
         patch = im[max(y - S // 2, 0): y + S // 2, max(x - S // 2, 0): x + S // 2]
-        if patch.shape[0] == S and patch.shape[1] == S and patch.std() < 60: cv2.imwrite(str(out / f"{p.stem}_{k}.png"), patch); n += 1
+        if patch.shape[0] == S and patch.shape[1] == S and patch.std() < 60 and cv2.Laplacian(cv2.cvtColor(patch, cv2.COLOR_BGR2GRAY), cv2.CV_64F).var() < 25: cv2.imwrite(str(out / f"{p.stem}_{k}.png"), patch); n += 1
 print(n, "patches;", refused, "captures refused (excluded ids)")

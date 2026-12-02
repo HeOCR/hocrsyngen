@@ -77,8 +77,10 @@ def L_stats(p):
     for i in range(nr): rows.append([T.phrase(r)] + [T.num(r, 0, 99999, r.choice([0, 1])) if r.random() > .06 else r.choice(["-", "..", "x"]) for _ in range(nc - 1)])
     while y + (len(rows)) * size * 2 > p.H - m and len(rows) > 6: rows.pop()
     p.table(xr, y, cw, rows, r.choice(["half", "half", "ruled", "none"]), body, size, header_rows=2, merges=merges, align=["r"] + ["c"] * (nc - 1), pad=size * .25, minrh=min(size * 3.0, (p.H * .93 - y) / len(rows)))
+import os
+NC_CHOICES = [2, 3, 3, 4, 4] if os.environ.get('PUBLIC_MIX') else [2, 2, 3]
 def L_columns(p):
-    r = p.r; body, hd = rec_pair(r); size = r.randint(20, 26); m = int(p.W * .07); nc = r.choice([2, 2, 3]); gut = int(p.W * .04)
+    r = p.r; body, hd = rec_pair(r); size = r.randint(20, 26); m = int(p.W * .07); nc = r.choice(NC_CHOICES); gut = int(p.W * .04)
     w = (p.W - 2 * m - gut * (nc - 1)) / nc; y = m
     y = head_block(p, y, p.W - m, p.W - 2 * m, hd, size)
     ytop = y; foot = r.random() < .5; maxy = p.H - m - (size * 5 if foot else 0)
@@ -92,6 +94,21 @@ def L_columns(p):
         p.col = 0; y = maxy + size
         p.hline(m, p.W - m, y - size * .3, 1)
         for _ in range(r.randint(1, 3)): p.put(f"{r.randint(1, 9)} {T.sentence(r)}", p.W - m, y + size * 1.0, body, int(size * .75)); y += size * 1.0
+
+def L_spread(p):
+    """an open book/two-page spread photographed flat: right page first (columns right to left), a wide gutter in the middle, one or two columns per page"""
+    r = p.r; body, hd = rec_pair(r); size = r.randint(18, 24); m = int(p.W * .04); mid = int(p.W * .05); half = (p.W - 2 * m - mid) / 2; cpp = r.choice([1, 1, 2]); gut = int(p.W * .015)
+    w = (half - gut * (cpp - 1)) / cpp; c = 0
+    for page in range(2):
+        x0 = p.W - m - page * (half + mid); y = m
+        if page == 0 or r.random() < .5:
+            p.col = c; p.put(T.heading(r), x0, y + size * 1.6, hd, int(size * 1.5)); y += size * 3
+        ytop = y
+        for k in range(cpp):
+            p.col = c; c += 1; xr = x0 - k * (w + gut); y = ytop; maxy = p.H - m - size * 2
+            while y < maxy - size * 3:
+                y, full = p.para(T.paragraph(r, r.randint(1, 3)), xr, y, w, body, size, lead=1.35, maxy=maxy); y += size * .6
+                if full: break
 def L_notice(p):
     r = p.r; body, hd = rec_pair(r); size = r.randint(28, 40); m = int(p.W * .1); xr = p.W - m; w = p.W - 2 * m; y = m
     for _ in range(r.randint(1, 2)): p.put(T.heading(r), xr - (w if r.random() < .0 else 0), y + size * 2, hd, int(size * r.uniform(1.8, 2.6))); y += size * 3.4
@@ -143,9 +160,11 @@ def fill_page(p):
         body, hd = rec_pair(r); size = r.randint(22, 30); m = int(p.W * .1); xr = p.W - m; y = bottom + size * 1.5
         p.col = 0; p.put(T.heading(r), xr, y + size * 1.4, hd, int(size * 1.25)); y += size * 2.6
         prose(p, xr, y, p.W - 2 * m, body, size, p.H - m)
-LAYOUTS = {"fulltable": (L_fulltable, 5), "formlines": (L_formlines, 1.5), "prose": (L_prose, 3), "letter": (L_letter, 2), "form": (L_form, 4), "invoice": (L_invoice, 2), "stats": (L_stats, 4), "columns": (L_columns, 3), "notice": (L_notice, 2), "sparse": (L_sparse, 0.6), "receipt": (L_receipt, 1)}
+LAYOUTS = {"spread": (L_spread, 0.0001), "fulltable": (L_fulltable, 5), "formlines": (L_formlines, 1.5), "prose": (L_prose, 3), "letter": (L_letter, 2), "form": (L_form, 4), "invoice": (L_invoice, 2), "stats": (L_stats, 4), "columns": (L_columns, 3), "notice": (L_notice, 2), "sparse": (L_sparse, 0.6), "receipt": (L_receipt, 1)}
 P_SMALL = 0.0                                      # share of pages printed small (7-10 pt on the sheet): the canvas is made larger with the same font sizes
 SMALL_W = {"fulltable": 3, "stats": 3, "form": 3, "columns": 3, "formlines": 2, "notice": 2, "prose": 2, "letter": 1, "invoice": 2}
+if os.environ.get('PUBLIC_MIX'):                  # public variant: harder, more varied mix (spreads, 3-4 columns, many-number ruled tables, small print)
+    LAYOUTS['spread'] = (L_spread, 3.5); LAYOUTS['columns'] = (L_columns, 4.5); LAYOUTS['fulltable'] = (L_fulltable, 6.5); LAYOUTS['stats'] = (L_stats, 4.5); SMALL_W['spread'] = 2; SMALL_W['columns'] = 4
 def build(seed, layout=None):
     r = random.Random(seed); names = list(LAYOUTS); small = 0
     if P_SMALL and r.random() < P_SMALL: small = r.choice([1.35, 1.5, 1.7, 1.9])
@@ -156,6 +175,7 @@ def build(seed, layout=None):
     elif layout == "fulltable": name, W, H = "A4", 1240, 1754
     elif layout in ("form", "stats") and r.random() < .3: name, W, H = "A4L", 1754, 1240
     elif layout == "invoice": name, W, H = "A4", 1240, 1754
+    elif layout == "spread": name, W, H = "spread", 2480, 1754
     if small and layout != "receipt": W, H = int(W * small), int(H * small)
     p = Page(r, W, H, layout); p.size_name = name; p.small = small
     for attempt in range(3):

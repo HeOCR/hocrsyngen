@@ -28,3 +28,8 @@ applied with the pre-rotation frame size (`quad_of/poly_of/rot_point(..., Wo0, H
 - Bank patch contents are cut by an Otsu mask and some include printed page text; view and screen before release (`harvest_bg.py` docstring). The bank is a private artifact (not reproducible from the code alone).
 - The per-line `source` field of units says "invented text"; real-pool use is in the audit output (`pool_use_by_page.json`), not in the unit.
 - Licence status of the pool text is per source and not cleared as CC0 (Knesset and replayed lanes stay internal); the public phone set is the invented-text variant.
+
+## Public (invented-text) variant, ids 50000+
+`. run-public-env.sh`-style environment: `PUBLIC_MIX=1 NO_REAL=1 P_SMALL=0.4 ROT_STRONG=0.45 ROT_MILD=0.12 BG_BANK=<dir of viewed plain-surface patches>`, then
+`python3 gen2.py OUT 50000 5000 2`. PUBLIC_MIX raises the share of 3-4 column pages, open spreads (`L_spread`: two pages side by side, right page first), ruled many-number tables and small print; ROT_* raise sideways/upside-down shares.
+Text is invented only (NO_REAL), backgrounds only from patches viewed once and found to be plain surface (no text, people, screens). `harvest_bg.py` now also refuses patches with edge detail.
