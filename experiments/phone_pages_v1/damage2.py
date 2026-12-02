@@ -1,0 +1,134 @@
+"""Phone-camera damage v2 (synth-gen): real size classes, pages filling the frame, several bend types, exposure like a phone (paper bright, dim = noise/cast/blur), contrast floor, backgrounds from TRAIN captures.
+Warp is in BASE page units (flat/<id>.png coordinates); the flat page is upscaled internally when the frame needs more pixels."""
+import glob, math, numpy as np, cv2
+from pathlib import Path
+from damage import homography, rotate_cw, rot_point, encode_jpeg
+_BANK = None
+def bank():
+    global _BANK, _NAMES
+    if _BANK is None: _NAMES = [Path(f).name for f in sorted(glob.glob(str(Path(__file__).parent / "bg-bank/*.png")))]; _BANK = [cv2.imread(f"{Path(__file__).parent}/bg-bank/{n}") for n in _NAMES]
+    return _BANK
+class Warp2:
+    def __init__(s, W, H, Hm, bends):
+        s.W, s.H, s.Hm, s.Hinv, s.b = W, H, Hm, np.linalg.inv(Hm), bends
+    def disp(s, x, y):
+        W, H = s.W, s.H; dx = np.zeros_like(x); dy = np.zeros_like(y)
+        for b in s.b:
+            k = b["t"]
+            if k == "bend":
+                dy = dy + b["a"] * H * np.sin(2 * math.pi * b["f"] * x / W + b["ph"]) * (0.35 + 0.65 * (y / H)); dx = dx + b["b"] * W * np.sin(math.pi * b["g"] * y / H + b["ph2"]) * 0.5
+            elif k == "book":
+                u = (x - b["xs"] * W) / W; dx = dx + b["a"] * W * np.sin(2 * math.pi * u / 1.6) * np.exp(-(u / 0.55) ** 2); dy = dy + b["c"] * H * (1 - np.exp(-(u / 0.45) ** 2)) * (0.4 + 0.6 * y / H)
+            elif k == "fold":
+                ca, sa = math.cos(b["ang"]), math.sin(b["ang"]); t = (x - b["x0"] * W) * ca + (y - b["y0"] * H) * sa
+                m = b["m"] * np.maximum(0, t); dx = dx - m * sa; dy = dy + m * ca
+            elif k == "corner":
+                cx, cy = b["cx"] * W, b["cy"] * H; r2 = ((x - cx) ** 2 + (y - cy) ** 2) / (b["R"] * max(W, H)) ** 2; e = np.exp(-r2) * b["L"] * max(W, H)
+                vx, vy = (W / 2 - cx), (H / 2 - cy); n = math.hypot(vx, vy) + 1e-6; dx = dx + e * vx / n; dy = dy + e * vy / n
+        return dx, dy
+    def fwd(s, x, y):
+        x, y = np.asarray(x, float), np.asarray(y, float); dx, dy = s.disp(x, y)
+        p = np.stack([x + dx, y + dy, np.ones_like(x)], -1) @ s.Hm.T
+        return p[..., 0] / p[..., 2], p[..., 1] / p[..., 2]
+    def inv(s, u, v):
+        q = np.stack([u, v, np.ones_like(u)], -1) @ s.Hinv.T; x0, y0 = q[..., 0] / q[..., 2], q[..., 1] / q[..., 2]; x, y = x0.copy(), y0.copy()
+        for _ in range(7):
+            dx, dy = s.disp(x, y); x, y = x0 - dx, y0 - dy
+        return x, y
+def shade_field(r, W, H, bends, strong):
+    """multiplicative shading on the flat page (fold crease, corner lift, book gutter, hand shadow), computed small and resized"""
+    w, h = max(W // 4, 8), max(H // 4, 8); yy, xx = np.mgrid[0:h, 0:w].astype(np.float32); xx *= 4; yy *= 4; sh = np.ones((h, w), np.float32); info = []
+    for b in bends:
+        if b["t"] == "fold":
+            ca, sa = math.cos(b["ang"]), math.sin(b["ang"]); t = (xx - b["x0"] * W) * ca + (yy - b["y0"] * H) * sa
+            sh *= 1 - 0.30 * np.exp(-(t / 5.0) ** 2); sh *= np.where(t > 0, 1 - 0.10 * np.minimum(t / 200, 1), 1); info.append("fold")
+        elif b["t"] == "corner":
+            r2 = ((xx - b["cx"] * W) ** 2 + (yy - b["cy"] * H) ** 2) / (b["R"] * max(W, H)) ** 2; sh *= 1 - 0.22 * np.exp(-r2 * 0.8); info.append("corner")
+        elif b["t"] == "book":
+            u = (xx - b["xs"] * W) / W; sh *= 1 - 0.28 * np.exp(-(u / 0.07) ** 2) - 0.06 * np.exp(-(u / 0.3) ** 2); info.append("book")
+    if r.random() < (.35 if strong else .12):                      # hand / object shadow
+        cx, cy = r.uniform(-.1, 1.1) * W, r.uniform(-.1, 1.1) * H; rx, ry = r.uniform(.12, .35) * W, r.uniform(.1, .3) * H; a = r.uniform(.15, .38)
+        sh *= 1 - a * np.exp(-(((xx - cx) / rx) ** 2 + ((yy - cy) / ry) ** 2) ** 1.5); info.append("hand")
+    return cv2.resize(np.clip(sh, .3, 1), (W, H), interpolation=cv2.INTER_CUBIC), info
+def background(r, Wo, Ho):
+    B = bank()
+    if B and r.random() < .6:
+        t = r.choice(B); background.last = _NAMES[[id(x) for x in B].index(id(t))]; z = r.uniform(.8, 1.9); t = cv2.resize(t, None, fx=z, fy=z, interpolation=cv2.INTER_CUBIC); th, tw = t.shape[:2]
+        reps = (Ho // th + 2, Wo // tw + 2); big = np.tile(np.concatenate([t, t[:, ::-1]], 1), (1, 1)); big = np.concatenate([big, big[::-1]], 0); big = np.tile(big, (reps[0] // 2 + 1, reps[1] // 2 + 1, 1))
+        img = big[:Ho, :Wo].astype(np.float32); kind = "bank"; img = img + 0.8 * (img - cv2.GaussianBlur(img, (0, 0), 3))
+        n = np.random.RandomState(r.randrange(2 ** 31)).randn(Ho // 64 + 2, Wo // 64 + 2).astype(np.float32); img *= (1 + .10 * cv2.resize(n, (Wo, Ho), interpolation=cv2.INTER_CUBIC))[..., None]
+        return np.clip(img, 0, 255), kind
+    k = r.choice(["wood", "dark", "white", "grey", "wood", "cloth"])
+    base = {"wood": (125, 88, 58), "dark": (38, 38, 42), "white": (225, 225, 222), "grey": (150, 150, 155), "cloth": (70, 85, 110)}[k]
+    rs = np.random.RandomState(r.randrange(2 ** 31)); img = np.ones((Ho, Wo, 3), np.float32) * np.array(base, np.float32)[::-1]
+    n = rs.randn(Ho // 32 + 2, Wo // 32 + 2).astype(np.float32); img *= (1 + .08 * cv2.resize(n, (Wo, Ho), interpolation=cv2.INTER_CUBIC))[..., None]
+    if k == "wood":
+        ang = r.uniform(0, math.pi); yy, xx = np.mgrid[0:Ho, 0:Wo].astype(np.float32); t = (xx * math.cos(ang) + yy * math.sin(ang)) / r.uniform(14, 40)
+        img *= (1 + .12 * np.sin(t + 3 * cv2.resize(n, (Wo, Ho), interpolation=cv2.INTER_CUBIC)))[..., None]
+    return np.clip(img, 0, 255), k
+def pick_bends(r, level):
+    if level == "none": return []
+    out = []; kinds = ["bend", "bend", "book", "fold", "corner"]
+    n = 1 if level == "mild" else r.choice([1, 2, 2])
+    for k in r.sample(kinds, n):
+        sc = .4 if level == "mild" else 1.0
+        if k == "bend": out.append({"t": "bend", "a": r.uniform(0, .02) * sc, "f": r.uniform(.5, 1.8), "ph": r.uniform(0, 6.28), "b": r.uniform(0, .015) * sc, "g": r.uniform(.5, 1.5), "ph2": r.uniform(0, 6.28)})
+        elif k == "book": out.append({"t": "book", "xs": r.uniform(.3, .7), "a": r.uniform(.01, .05) * sc, "c": r.uniform(0, .02) * sc})
+        elif k == "fold": out.append({"t": "fold", "ang": r.choice([0, math.pi / 2]) + r.uniform(-.25, .25), "x0": r.uniform(.2, .8), "y0": r.uniform(.2, .8), "m": r.uniform(.03, .12) * sc})
+        else: out.append({"t": "corner", "cx": r.choice([0, 1]) + r.uniform(-.05, .05), "cy": r.choice([0, 1]) + r.uniform(-.05, .05), "R": r.uniform(.15, .3), "L": r.uniform(.02, .07) * sc})
+    return out
+def damage2(r, flat, W, H, lh, level, small=0):
+    P = {"level": level, "version": 2}
+    cl = r.choices(["big", "mid", "small"], [.7, .3, 0] if small else [.5, .3, .2])[0]; L = {"big": r.uniform(3000, 4032), "mid": r.uniform(1600, 3000), "small": r.uniform(900, 1600)}[cl]; P["size_class"] = cl
+    portrait = H >= W; a = r.choices([.75, .5625, 1.0], [.7, .15, .15])[0]
+    if a < 1: Wo, Ho = (int(L * a), int(L)) if portrait else (int(L), int(L * a))
+    else: Wo = Ho = int(L)
+    frac = r.uniform(.93, 1.0) if level == "none" else r.choices([r.uniform(.9, 1.0), r.uniform(.75, .9), r.uniform(.55, .75)], [.7, .22, .08])[0]; P["page_fraction"] = frac
+    sc = min(Wo * frac / W, Ho * frac / H); P["frame"] = [Wo, Ho]; P["page_scale"] = sc; P["line_px"] = lh * sc
+    cx, cy = Wo / 2 + r.uniform(-.03, .03) * Wo * (1 - frac + .1), Ho / 2 + r.uniform(-.03, .03) * Ho * (1 - frac + .1); hw, hh = W * sc / 2, H * sc / 2
+    tilt = 0.0 if level == "none" else math.radians(r.uniform(-3, 3) if level == "mild" else r.uniform(-9, 9)); jit = 0 if level == "none" else (0.025 if level == "mild" else 0.07)
+    P["tilt_deg"] = math.degrees(tilt); P["persp"] = jit
+    corners = []
+    for sx, sy in [(-1, -1), (1, -1), (1, 1), (-1, 1)]:
+        x, y = sx * hw, sy * hh; xr = x * math.cos(tilt) - y * math.sin(tilt); yr = x * math.sin(tilt) + y * math.cos(tilt)
+        corners.append((cx + xr + r.uniform(-jit, jit) * hw, cy + yr + r.uniform(-jit, jit) * hh))
+    Hm = homography([(0, 0), (W, 0), (W, H), (0, H)], corners); bends = pick_bends(r, level); P["bends"] = [b["t"] for b in bends]
+    w = Warp2(W, H, Hm, bends); f = max(1, math.ceil(sc)); P["flat_upscale"] = f
+    fl = cv2.resize(flat, None, fx=f, fy=f, interpolation=cv2.INTER_LANCZOS4).astype(np.float32) if f > 1 else flat.astype(np.float32)
+    if level != "none":
+        sh, info = shade_field(r, fl.shape[1], fl.shape[0], bends, level == "strong"); fl = fl * sh; P["shade"] = info
+        if r.random() < (.12 if level == "mild" else .25):
+            al = r.uniform(.03, .1); other = cv2.GaussianBlur(np.fliplr(fl), (0, 0), 1.5 * f); fl = fl * (1 - al * (1 - other / 255.0)); P["show_through"] = al
+    u, v = np.meshgrid(np.arange(Wo, dtype=np.float32), np.arange(Ho, dtype=np.float32)); fx, fy = w.inv(u, v)
+    mx, my = (fx * f).astype(np.float32), (fy * f).astype(np.float32); del fx, fy, u, v
+    page = cv2.remap(fl, mx, my, cv2.INTER_AREA if sc < f * .7 else cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=-1)
+    inside = (mx >= 0) & (mx < fl.shape[1]) & (my >= 0) & (my < fl.shape[0]); mask = cv2.GaussianBlur(inside.astype(np.float32), (0, 0), 0.8)[..., None]; del mx, my
+    tint = np.array([r.uniform(.965, 1.0), r.uniform(.975, 1.0), r.uniform(.96, 1.0)], np.float32); dim = r.random() < (.1 if level == "none" else .3)
+    if dim: tint = tint * np.array([.86, .95, 1.0], np.float32); P["dim_cast"] = True      # warm cast (BGR order)
+    pg = np.clip(page, 0, 255)[..., None] * tint[None, None, :]
+    bg, bk = background(r, Wo, Ho); P["background"] = bk
+    if bk == "bank": P["bank_patch"] = background.last
+    img = pg * mask + bg * (1 - mask)
+    if level != "none":                                              # uneven light, a gradient (never a dark sheet)
+        yy, xx = np.mgrid[0:Ho, 0:Wo].astype(np.float32); st = r.uniform(.05, .22) if level == "mild" else r.uniform(.12, .38); ang = r.uniform(0, 2 * math.pi)
+        g = 1 - st * (((xx / Wo - .5) * math.cos(ang) + (yy / Ho - .5) * math.sin(ang)) + .5); vig = 1 - st * .35 * (((xx / Wo - .5) ** 2 + (yy / Ho - .5) ** 2) * 2)
+        img *= (g * vig)[..., None]; P["light"] = st; del yy, xx, g, vig
+    pm = mask[..., 0] > .98
+    if pm.sum() > 100:                                               # phone exposure: paper comes out bright
+        lum = img.mean(-1)[pm]; p90 = float(np.percentile(lum, 90)); T = r.uniform(175, 250) if r.random() > .03 else r.uniform(110, 170)
+        img *= float(np.clip(T / max(p90, 1), .4, 4)); P["paper_target"] = T
+        lum = np.clip(img, 0, 255).mean(-1)[pm]; p90, p2 = float(np.percentile(lum, 90)), float(np.percentile(lum, 2)); span = p90 - p2
+        floor = r.uniform(25, 50) if r.random() < .04 else 62
+        if span < floor: k = min(floor / max(span, 5), 3.0); img = p90 - (p90 - img) * k; P["contrast_stretch"] = k
+    lp = P["line_px"]
+    if level != "none" and r.random() < .5:
+        if r.random() < .5:
+            sg = (max(Wo, Ho) / 4000.0) * (r.uniform(.4, 1.4) if level == "mild" else r.uniform(.6, 3.2))       # blur in frame pixels (not relative to the text), so small print suffers more; img = cv2.GaussianBlur(img, (0, 0), sg); P["defocus"] = sg
+        else:
+            n = max(3, int((max(Wo, Ho) / 4000.0) * (r.uniform(2, 6) if level == "mild" else r.uniform(3, 14)))) | 1; k = np.zeros((n, n), np.float32); k[n // 2, :] = 1; ang = r.uniform(0, 180)
+            M = cv2.getRotationMatrix2D((n / 2 - .5, n / 2 - .5), ang, 1); k = cv2.warpAffine(k, M, (n, n)); k /= max(k.sum(), 1e-6); img = cv2.filter2D(img, -1, k); P["motion"] = [n, ang]
+    ns = (r.uniform(1, 4) if level == "mild" else r.uniform(2, 9)) * (2.5 if dim else 1) * (1 if level != "none" else .5)
+    img = img + np.random.RandomState(r.randrange(2 ** 31)).randn(*img.shape).astype(np.float32) * ns; P["noise"] = ns
+    img = np.clip(img, 0, 255).astype(np.uint8)
+    if r.random() < .10: img = cv2.resize(cv2.resize(img, (Wo, max(Ho // 2, 2)), interpolation=cv2.INTER_AREA), (Wo, Ho), interpolation=cv2.INTER_LINEAR); P["half_vres"] = True
+    return img, w, P
