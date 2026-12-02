@@ -105,3 +105,16 @@ import os as _os
 if _os.environ.get("NO_LATIN"):            # a held-out font without Latin letters: no Latin words or codes at all
     LATW = [w for w in NOUN]
     def code(r): return r.choice([f"{r.randint(100, 99999)}", f"{r.randint(100, 999)}-{r.randint(1000, 9999)}", f"{r.randint(1, 9)}.{r.randint(0, 9)}.{r.randint(1, 99)}"])
+
+# ---- batch 3c: lone figures and the letters ס / ם next to 0 / empty boxes ----
+def shortfig(r):
+    """1-3 digits, every digit equally likely (no leading zero on longer figures)"""
+    n = r.choice([1, 1, 2, 2, 3]); s = "".join(str(r.randrange(10)) for _ in range(n))
+    return s if n == 1 or s[0] != "0" else str(r.randint(1, 9)) + s[1:]
+SAMECH_MEM = ["סעיף", "סכום", "סטטוס", "סיכום", "שירותים", "מסמכים", "קצבאות", "עסקים", "אחריות", "תושבים", "ראשונים", "סוג", "תקנות", "מסלולים", "דמי", "ניסיון", "אישורים", "סדר", "מספר", "ימים", "חודשים", "שנים", "אנשים", "סיום", "סמל", "סכומים"]
+CHECK_LABELS = ["כן", "לא", "אישור קבלת מסמכים", "מקבל שירותים", "בעל עסק", "סטודנט", "שכיר", "עצמאי", "אין לי", "יש לי ילדים", "מסלול ראשון", "מסלול שני", "הסכמה לקבלת הודעות", "אישור סופי", "סיום הליך"]
+def lone_sentence(r):
+    """a sentence with a lone short figure between two words, a clause number or an amount of items"""
+    a, b = T_pick(r)
+    return r.choice([f"{a} {shortfig(r)} {b}", f"לפי סעיף {shortfig(r)} {b}", f"{a} ({shortfig(r)}) {b}", f"{shortfig(r)}. {a} {b}"])
+def T_pick(r): return r.choice(SAMECH_MEM), r.choice(SAMECH_MEM)

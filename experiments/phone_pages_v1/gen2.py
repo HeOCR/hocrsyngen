@@ -66,6 +66,7 @@ def make(args):
         for t in p.tables:
             tables.append({"id": t["id"], "style": t["style"], "n_rows": t["n_rows"], "n_cols": t["n_cols"], "polygon": poly_of(w, k, Wo0, Ho0, t["box"], 2),
                            "cells": [{"row": c["row"], "col": c["col"], "rowspan": c["rowspan"], "colspan": c["colspan"], "quad": rnd(quad_of(w, k, Wo0, Ho0, c["box"]))} for c in t["cells"]]})
+        marks = [{"kind": m_["kind"], "state": m_["state"], "polygon": poly_of(w, k, Wo0, Ho0, m_["box"], 2), "text": None} for m_ in getattr(p, "marks", [])]
         rules = []
         for ru in p.rules:
             a = D.rot_point(*[float(v) for v in w.fwd(np.array(ru["p1"][0]), np.array(ru["p1"][1]))], Wo0, Ho0, k); b = D.rot_point(*[float(v) for v in w.fwd(np.array(ru["p2"][0]), np.array(ru["p2"][1]))], Wo0, Ho0, k)
@@ -83,7 +84,7 @@ def make(args):
         np.savez_compressed(out / "warp" / f"{pid}.npz", fwd_xy=fr, fwd_grid_step=32, inv_xy=inv_xy, inv_grid_step=16)
         lab = {"schema": SCHEMA, "page_id": pid, "source_page_id": pid, "layout": p.layout, "small_print_factor": getattr(p, "small", 0), "page_size_name": p.size_name, "flat_size": [p.W, p.H], "image_size": [Wo, Ho], "has_table": bool(p.tables),
                "orientation": {"cw_degrees_in_stored_pixels": 90 * k, "exif_orientation_tag": tag, "rotated_save_without_tag": bool(k and tag is None)}, "declared_dpi": dpi, "jpeg_quality": q,
-               "flat_scale_in_label_units": 1, "overlap_checked": True, "damage": {kk: (v if not isinstance(v, tuple) else list(v)) for kk, v in P.items()}, "image": f"images/{pid}.jpg", "flat": f"flat/{pid}.png", "warp": f"warp/{pid}.npz", "lines": lines, "tables": tables, "rules": rules}
+               "flat_scale_in_label_units": 1, "overlap_checked": True, "damage": {kk: (v if not isinstance(v, tuple) else list(v)) for kk, v in P.items()}, "image": f"images/{pid}.jpg", "flat": f"flat/{pid}.png", "warp": f"warp/{pid}.npz", "lines": lines, "marks": marks, "tables": tables, "rules": rules}
         (out / "labels" / f"{pid}.json").write_text(json.dumps(lab, ensure_ascii=False))
         if os.environ.get("GOLD_BY_CAPTURE"):
             (out / "gold-by-capture").mkdir(exist_ok=True)
