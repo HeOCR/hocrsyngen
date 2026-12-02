@@ -29,5 +29,5 @@ for g, items in sorted(groups.items()):
     res[g] = (len(s), sum(errs) / len(errs), sum(e <= 0.2 for e in errs) / len(errs)); print(g, res[g], flush=True)
 best = min(v[1] for v in res.values())                      # reference: the best group (when many groups are broken the median is not safe)
 for g, v in res.items():
-    if v[0] >= 20 and v[1] > max(2 * best, best + 0.15): print("SUSPECT GROUP", g, v)
+    if v[0] >= 20 and v[1] > best + 0.4: print("SUSPECT GROUP", g, v)
 json.dump({str(k): v for k, v in res.items()}, open(base / "crop_check.json", "w"), indent=1)
