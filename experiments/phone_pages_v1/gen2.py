@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np, cv2
 from PIL import Image
 sys.path.insert(0, str(Path(__file__).parent))
-import layouts, damage as D, damage2 as D2, textgen as T
+import layouts, damage as D, damage2 as D2, textgen as T, cutter
 layouts.P_SMALL = float(__import__('os').environ.get('P_SMALL', '0'))
 SCHEMA = "heocr.synth_phone_page.v2"
 def quad_of(w, k, Wo0, Ho0, box, pad=0.0):
@@ -44,7 +44,7 @@ def make(args):
         jb = D.encode_jpeg(img, q, dpi, tag)
         if os.environ.get("CHAT_P") and r.random() < float(os.environ["CHAT_P"]):      # chat-app recompression: decode, encode again at a lower quality (4:2:0)
             q2 = r.randint(25, 50); jb = D.encode_jpeg(cv2.imdecode(np.frombuffer(jb, np.uint8), cv2.IMREAD_COLOR | cv2.IMREAD_IGNORE_ORIENTATION), q2, dpi, tag); P["chat_recompress_q"] = q2
-        dec = cv2.imdecode(np.frombuffer(jb, np.uint8), cv2.IMREAD_GRAYSCALE)
+        dec = cv2.imdecode(np.frombuffer(jb, np.uint8), cv2.IMREAD_GRAYSCALE | cv2.IMREAD_IGNORE_ORIENTATION)        # stored pixels: the outlines are in stored pixels (an EXIF tag must not turn the image first)
         (out / "images").mkdir(parents=True, exist_ok=True); (out / "flat").mkdir(exist_ok=True); (out / "labels").mkdir(exist_ok=True); (out / "warp").mkdir(exist_ok=True); (out / "crops" / pid).mkdir(parents=True, exist_ok=True)
         (out / "images" / f"{pid}.jpg").write_bytes(jb); Image.fromarray(flat).save(out / "flat" / f"{pid}.png", optimize=True)
         sc = P["page_scale"]; lines = []; pins = {}
@@ -55,8 +55,8 @@ def make(args):
             lid = f"{pid}-L{i:03d}"; crop = None
             if full:
                 cw = max(int((box[2] - box[0] + 2 * pad) * sc), 8); ch = max(int((hh + 2 * pad) * sc), 8)
-                M = cv2.getPerspectiveTransform(np.float32(qe), np.float32([(0, 0), (cw, 0), (cw, ch), (0, ch)]))
-                c = cv2.warpPerspective(dec, M, (cw, ch), flags=cv2.INTER_AREA if sc < 1 else cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+                pl = poly_of(w, k, Wo0, Ho0, (box[0] - pad, box[1] - pad, box[2] + pad, box[3] + pad), 17)     # dense outline of the padded box: top edge left to right, then bottom edge right to left
+                c = cutter.strip(dec, pl[:17], pl[17:][::-1], (cw, ch), pad_v=0.0, pad_u=0.0)
                 ok, png = cv2.imencode(".png", c); b = png.tobytes(); sh = hashlib.sha256(b).hexdigest()
                 (out / "crops" / pid / f"{lid}.png").write_bytes(b); crop = {"path": f"crops/{pid}/{lid}.png", "sha256": sh, "size": [cw, ch]}; pins[lid] = sh
             words = [{"text": wd["text"], "polygon": poly_of(w, k, Wo0, Ho0, wd["box"], 3)} for wd in it["words"]]
