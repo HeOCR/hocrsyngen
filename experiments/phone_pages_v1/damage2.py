@@ -36,6 +36,14 @@ class Warp2:
             dx, dy = s.disp(x, y); x, y = x0 - dx, y0 - dy
         return x, y
 BAD3 = bool(os.environ.get("BAD3"))              # batch 3: bad photos (low light, noise, hand/phone shadows, strong blur, crumpling)
+def bad_paper(r):
+    """wide range of exposures: real phones in weak light deliver paper at 125-190; 45-125 is the harder case kept for range"""
+    u = r.random()
+    return r.uniform(150, 215) if u < .25 else r.uniform(125, 190) if u < .60 else r.uniform(90, 135) if u < .82 else r.uniform(45, 95)
+def bad_noise(r, paper):
+    """most shots are lightly noisy (phones denoise); darker shots and a tail are noisier"""
+    base = r.uniform(1.5, 5.0) if r.random() < .7 else r.uniform(5, 14)
+    return base * (1.0 if paper > 130 else 1.4 if paper > 90 else 1.8)
 def shade_field(r, W, H, bends, strong):
     """multiplicative shading on the flat page (fold crease, corner lift, book gutter, hand shadow), computed small and resized"""
     w, h = max(W // 4, 8), max(H // 4, 8); yy, xx = np.mgrid[0:h, 0:w].astype(np.float32); xx *= 4; yy *= 4; sh = np.ones((h, w), np.float32); info = []
@@ -129,10 +137,10 @@ def damage2(r, flat, W, H, lh, level, small=0):
         img *= (g * vig)[..., None]; P["light"] = st; del yy, xx, g, vig
     pm = mask[..., 0] > .98
     if pm.sum() > 100:                                               # phone exposure: paper comes out bright
-        lum = img.mean(-1)[pm]; p90 = float(np.percentile(lum, 90)); T = (r.uniform(175, 250) if r.random() > .03 else r.uniform(110, 170)) if not BAD3 else (r.uniform(65, 150) if r.random() < .85 else r.uniform(150, 215))
+        lum = img.mean(-1)[pm]; p90 = float(np.percentile(lum, 90)); T = (r.uniform(175, 250) if r.random() > .03 else r.uniform(110, 170)) if not BAD3 else bad_paper(r)
         img *= float(np.clip(T / max(p90, 1), .4, 4)); P["paper_target"] = T
         lum = np.clip(img, 0, 255).mean(-1)[pm]; p90, p2 = float(np.percentile(lum, 90)), float(np.percentile(lum, 2)); span = p90 - p2
-        floor = (r.uniform(25, 50) if r.random() < .04 else 62) if not BAD3 else r.uniform(26, 52)
+        floor = (r.uniform(25, 50) if r.random() < .04 else 62) if not BAD3 else r.uniform(34, 62)
         if span < floor: k = min(floor / max(span, 5), 3.0); img = p90 - (p90 - img) * k; P["contrast_stretch"] = k
     lp = P["line_px"]
     both = BAD3 and level == "strong" and r.random() < .35
@@ -145,7 +153,7 @@ def damage2(r, flat, W, H, lh, level, small=0):
             n = max(3, int((max(Wo, Ho) / 4000.0) * (r.uniform(2, 6) if level == "mild" else (r.uniform(3, 14) if not BAD3 else r.uniform(6, 24))))) | 1; k = np.zeros((n, n), np.float32); k[n // 2, :] = 1; ang = r.uniform(0, 180)
             M = cv2.getRotationMatrix2D((n / 2 - .5, n / 2 - .5), ang, 1); k = cv2.warpAffine(k, M, (n, n)); k /= max(k.sum(), 1e-6); img = cv2.filter2D(img, -1, k); P["motion"] = [n, ang]
     ns = (r.uniform(1, 4) if level == "mild" else r.uniform(2, 9)) * (2.5 if dim else 1) * (1 if level != "none" else .5)
-    if BAD3: ns = r.uniform(5, 14)                                   # low-light sensor noise
+    if BAD3: ns = bad_noise(r, P.get("paper_target", 180))            # low-light sensor noise, tied to how dark the shot is
     nz = np.random.RandomState(r.randrange(2 ** 31)).randn(*img.shape).astype(np.float32) * ns
     if BAD3 and r.random() < .5: nz = cv2.GaussianBlur(nz, (0, 0), r.uniform(.6, 1.2)) * 1.6           # smeared by the phone's denoiser
     img = img + nz; P["noise"] = ns
