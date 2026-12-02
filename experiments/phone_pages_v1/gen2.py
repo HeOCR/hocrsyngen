@@ -29,7 +29,7 @@ def make(args):
         if len(p.items) < 3: return {"id": pid, "skipped": "few_items"}
         lh = float(np.median([(it["box"][3] - it["box"][1]) for it in p.items]))
         flat = np.array(p.img)
-        level = r.choices(["none", "mild", "strong"], [.25, .35, .40])[0]
+        level = r.choices(["none", "mild", "strong"], [float(x) for x in os.environ["LEVEL_W"].split(",")] if os.environ.get("LEVEL_W") else [.25, .35, .40])[0]
         img, w, P = D2.damage2(r, flat, p.W, p.H, lh, level, getattr(p, 'small', 0))
         Ho0, Wo0 = img.shape[:2]
         k = 0
@@ -42,6 +42,8 @@ def make(args):
         if r.random() < .2 and level != "none": img = cv2.bilateralFilter(img, 5, 25, 3); P["heic_like"] = True
         q = r.choice([r.randint(35, 70), r.randint(60, 92), r.randint(75, 95)]); dpi = r.choice([72, 72, 72, None, None, 300, 96]); P["jpeg_q"] = q
         jb = D.encode_jpeg(img, q, dpi, tag)
+        if os.environ.get("CHAT_P") and r.random() < float(os.environ["CHAT_P"]):      # chat-app recompression: decode, encode again at a lower quality (4:2:0)
+            q2 = r.randint(25, 50); jb = D.encode_jpeg(cv2.imdecode(np.frombuffer(jb, np.uint8), cv2.IMREAD_COLOR | cv2.IMREAD_IGNORE_ORIENTATION), q2, dpi, tag); P["chat_recompress_q"] = q2
         dec = cv2.imdecode(np.frombuffer(jb, np.uint8), cv2.IMREAD_GRAYSCALE)
         (out / "images").mkdir(parents=True, exist_ok=True); (out / "flat").mkdir(exist_ok=True); (out / "labels").mkdir(exist_ok=True); (out / "warp").mkdir(exist_ok=True); (out / "crops" / pid).mkdir(parents=True, exist_ok=True)
         (out / "images" / f"{pid}.jpg").write_bytes(jb); Image.fromarray(flat).save(out / "flat" / f"{pid}.png", optimize=True)
