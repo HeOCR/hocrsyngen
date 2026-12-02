@@ -160,11 +160,11 @@ def fill_page(p):
         body, hd = rec_pair(r); size = r.randint(22, 30); m = int(p.W * .1); xr = p.W - m; y = bottom + size * 1.5
         p.col = 0; p.put(T.heading(r), xr, y + size * 1.4, hd, int(size * 1.25)); y += size * 2.6
         prose(p, xr, y, p.W - 2 * m, body, size, p.H - m)
-LAYOUTS = {"spread": (L_spread, 0.0001), "fulltable": (L_fulltable, 5), "formlines": (L_formlines, 1.5), "prose": (L_prose, 3), "letter": (L_letter, 2), "form": (L_form, 4), "invoice": (L_invoice, 2), "stats": (L_stats, 4), "columns": (L_columns, 3), "notice": (L_notice, 2), "sparse": (L_sparse, 0.6), "receipt": (L_receipt, 1)}
+LAYOUTS = {**({"spread": (L_spread, 3.5)} if os.environ.get("PUBLIC_MIX") else {}), "fulltable": (L_fulltable, 5), "formlines": (L_formlines, 1.5), "prose": (L_prose, 3), "letter": (L_letter, 2), "form": (L_form, 4), "invoice": (L_invoice, 2), "stats": (L_stats, 4), "columns": (L_columns, 3), "notice": (L_notice, 2), "sparse": (L_sparse, 0.6), "receipt": (L_receipt, 1)}
 P_SMALL = 0.0                                      # share of pages printed small (7-10 pt on the sheet): the canvas is made larger with the same font sizes
 SMALL_W = {"fulltable": 3, "stats": 3, "form": 3, "columns": 3, "formlines": 2, "notice": 2, "prose": 2, "letter": 1, "invoice": 2}
 if os.environ.get('PUBLIC_MIX'):                  # public variant: harder, more varied mix (spreads, 3-4 columns, many-number ruled tables, small print)
-    LAYOUTS['spread'] = (L_spread, 3.5); LAYOUTS['columns'] = (L_columns, 4.5); LAYOUTS['fulltable'] = (L_fulltable, 6.5); LAYOUTS['stats'] = (L_stats, 4.5); SMALL_W['spread'] = 2; SMALL_W['columns'] = 4
+    LAYOUTS['columns'] = (L_columns, 4.5); LAYOUTS['fulltable'] = (L_fulltable, 6.5); LAYOUTS['stats'] = (L_stats, 4.5); SMALL_W['spread'] = 2; SMALL_W['columns'] = 4
 def build(seed, layout=None):
     r = random.Random(seed); names = list(LAYOUTS); small = 0
     if P_SMALL and r.random() < P_SMALL: small = r.choice([1.35, 1.5, 1.7, 1.9])

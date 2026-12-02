@@ -1,6 +1,6 @@
 """Which real pool lines did each batch-2 page use?  Replays build_clean(seed) with the page's own P_SMALL and records textgen.real_chunk calls (no images written).
 python3 replay_pool.py OUTDIR SHARD NSHARDS -> OUTDIR/pool_use_by_page.<shard>of<n>.json (run the shards as separate processes; merge the dicts) {page: [pool line numbers, 1-based in pool.txt]}"""
-import sys, json, glob, random
+import os, sys, json, glob, random
 from pathlib import Path
 from multiprocessing import Pool
 sys.path.insert(0, str(Path(__file__).parent))
@@ -9,7 +9,7 @@ POOL = None; LOG = []
 def init():
     global POOL
     T.load_real(); POOL = {}
-    for i, l in enumerate(open(str(Path.home() / "temp/heocr/heocr-modern/neural/pack3/pool.txt"), encoding="utf-8"), 1): POOL.setdefault(l.strip(), i)
+    for i, l in enumerate(open(os.environ["HEOCR_REAL_POOL"], encoding="utf-8"), 1): POOL.setdefault(l.strip(), i)
     orig = T.real_chunk
     def rc(r, n):
         i = r.randrange(len(T.REAL) - n); LOG.extend(T.REAL[i:i + n]); return " ".join(T.REAL[i:i + n])
