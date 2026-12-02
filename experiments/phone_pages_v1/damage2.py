@@ -15,7 +15,7 @@ class Warp2:
         W, H = s.W, s.H; dx = np.zeros_like(x); dy = np.zeros_like(y)
         for b in s.b:
             k = b["t"]
-            if k == "bend":
+            if k in ("bend", "crumple"):
                 dy = dy + b["a"] * H * np.sin(2 * math.pi * b["f"] * x / W + b["ph"]) * (0.35 + 0.65 * (y / H)); dx = dx + b["b"] * W * np.sin(math.pi * b["g"] * y / H + b["ph2"]) * 0.5
             elif k == "book":
                 u = (x - b["xs"] * W) / W; dx = dx + b["a"] * W * np.sin(2 * math.pi * u / 1.6) * np.exp(-(u / 0.55) ** 2); dy = dy + b["c"] * H * (1 - np.exp(-(u / 0.45) ** 2)) * (0.4 + 0.6 * y / H)
@@ -35,6 +35,7 @@ class Warp2:
         for _ in range(7):
             dx, dy = s.disp(x, y); x, y = x0 - dx, y0 - dy
         return x, y
+BAD3 = bool(os.environ.get("BAD3"))              # batch 3: bad photos (low light, noise, hand/phone shadows, strong blur, crumpling)
 def shade_field(r, W, H, bends, strong):
     """multiplicative shading on the flat page (fold crease, corner lift, book gutter, hand shadow), computed small and resized"""
     w, h = max(W // 4, 8), max(H // 4, 8); yy, xx = np.mgrid[0:h, 0:w].astype(np.float32); xx *= 4; yy *= 4; sh = np.ones((h, w), np.float32); info = []
@@ -46,8 +47,18 @@ def shade_field(r, W, H, bends, strong):
             r2 = ((xx - b["cx"] * W) ** 2 + (yy - b["cy"] * H) ** 2) / (b["R"] * max(W, H)) ** 2; sh *= 1 - 0.22 * np.exp(-r2 * 0.8); info.append("corner")
         elif b["t"] == "book":
             u = (xx - b["xs"] * W) / W; sh *= 1 - 0.28 * np.exp(-(u / 0.07) ** 2) - 0.06 * np.exp(-(u / 0.3) ** 2); info.append("book")
-    if r.random() < (.35 if strong else .12):                      # hand / object shadow
-        cx, cy = r.uniform(-.1, 1.1) * W, r.uniform(-.1, 1.1) * H; rx, ry = r.uniform(.12, .35) * W, r.uniform(.1, .3) * H; a = r.uniform(.15, .38)
+    if BAD3:
+        for b in bends:                                              # crumple ripples also shade the paper
+            if b["t"] == "crumple": sh *= 1 + b["s"] * np.sin(2 * math.pi * b["f"] * xx / W + b["ph"]) * np.sin(2 * math.pi * b["g"] * yy / H + b["ph2"])
+        info.append("crumple") if any(b["t"] == "crumple" for b in bends) else None
+        if r.random() < .6:                                          # phone shadow: a straight soft-edged dark half-plane/band across the page
+            ang = r.uniform(0, math.pi); t = ((xx - r.uniform(.2, .8) * W) * math.cos(ang) + (yy - r.uniform(.2, .8) * H) * math.sin(ang)); wd = r.uniform(.15, .45) * max(W, H); pen = r.uniform(8, 60)
+            dark = r.uniform(.25, .6)
+            if r.random() < .5: sh *= 1 - dark / (1 + np.exp(np.clip(-(t - wd * r.choice([-1, 1])) / pen, -50, 50)))
+            else: sh *= 1 - dark * np.exp(-(t / wd) ** 2)
+            info.append("phone_shadow")
+    if r.random() < (.35 if strong else .12) if not BAD3 else r.random() < .8:       # hand / object shadow
+        cx, cy = r.uniform(-.1, 1.1) * W, r.uniform(-.1, 1.1) * H; rx, ry = r.uniform(.12, .35) * W, r.uniform(.1, .3) * H; a = r.uniform(.15, .38) if not BAD3 else r.uniform(.3, .7)
         sh *= 1 - a * np.exp(-(((xx - cx) / rx) ** 2 + ((yy - cy) / ry) ** 2) ** 1.5); info.append("hand")
     return cv2.resize(np.clip(sh, .3, 1), (W, H), interpolation=cv2.INTER_CUBIC), info
 def background(r, Wo, Ho):
@@ -70,12 +81,15 @@ def pick_bends(r, level):
     if level == "none": return []
     out = []; kinds = ["bend", "bend", "book", "fold", "corner"]
     n = 1 if level == "mild" else r.choice([1, 2, 2])
+    if BAD3 and level != "mild": n = r.choice([2, 3, 4])
     for k in r.sample(kinds, n):
-        sc = .4 if level == "mild" else 1.0
+        sc = .4 if level == "mild" else (1.0 if not BAD3 else 1.5)
         if k == "bend": out.append({"t": "bend", "a": r.uniform(0, .02) * sc, "f": r.uniform(.5, 1.8), "ph": r.uniform(0, 6.28), "b": r.uniform(0, .015) * sc, "g": r.uniform(.5, 1.5), "ph2": r.uniform(0, 6.28)})
         elif k == "book": out.append({"t": "book", "xs": r.uniform(.3, .7), "a": r.uniform(.01, .05) * sc, "c": r.uniform(0, .02) * sc})
         elif k == "fold": out.append({"t": "fold", "ang": r.choice([0, math.pi / 2]) + r.uniform(-.25, .25), "x0": r.uniform(.2, .8), "y0": r.uniform(.2, .8), "m": r.uniform(.03, .12) * sc})
         else: out.append({"t": "corner", "cx": r.choice([0, 1]) + r.uniform(-.05, .05), "cy": r.choice([0, 1]) + r.uniform(-.05, .05), "R": r.uniform(.15, .3), "L": r.uniform(.02, .07) * sc})
+    if BAD3 and level != "mild":                                      # crumpled paper: several high-frequency ripples
+        for _ in range(r.randint(2, 5)): out.append({"t": "crumple", "a": r.uniform(.002, .007), "f": r.uniform(2.5, 7), "ph": r.uniform(0, 6.28), "b": r.uniform(.001, .005), "g": r.uniform(2, 6), "ph2": r.uniform(0, 6.28), "s": r.uniform(.04, .12)})
     return out
 def damage2(r, flat, W, H, lh, level, small=0):
     P = {"level": level, "version": 2}
@@ -115,20 +129,26 @@ def damage2(r, flat, W, H, lh, level, small=0):
         img *= (g * vig)[..., None]; P["light"] = st; del yy, xx, g, vig
     pm = mask[..., 0] > .98
     if pm.sum() > 100:                                               # phone exposure: paper comes out bright
-        lum = img.mean(-1)[pm]; p90 = float(np.percentile(lum, 90)); T = r.uniform(175, 250) if r.random() > .03 else r.uniform(110, 170)
+        lum = img.mean(-1)[pm]; p90 = float(np.percentile(lum, 90)); T = (r.uniform(175, 250) if r.random() > .03 else r.uniform(110, 170)) if not BAD3 else (r.uniform(65, 150) if r.random() < .85 else r.uniform(150, 215))
         img *= float(np.clip(T / max(p90, 1), .4, 4)); P["paper_target"] = T
         lum = np.clip(img, 0, 255).mean(-1)[pm]; p90, p2 = float(np.percentile(lum, 90)), float(np.percentile(lum, 2)); span = p90 - p2
-        floor = r.uniform(25, 50) if r.random() < .04 else 62
+        floor = (r.uniform(25, 50) if r.random() < .04 else 62) if not BAD3 else r.uniform(26, 52)
         if span < floor: k = min(floor / max(span, 5), 3.0); img = p90 - (p90 - img) * k; P["contrast_stretch"] = k
     lp = P["line_px"]
-    if level != "none" and r.random() < .5:
-        if r.random() < .5:
-            sg = (max(Wo, Ho) / 4000.0) * (r.uniform(.4, 1.4) if level == "mild" else r.uniform(.6, 3.2))       # blur in frame pixels (not relative to the text), so small print suffers more; img = cv2.GaussianBlur(img, (0, 0), sg); P["defocus"] = sg
-        else:
-            n = max(3, int((max(Wo, Ho) / 4000.0) * (r.uniform(2, 6) if level == "mild" else r.uniform(3, 14)))) | 1; k = np.zeros((n, n), np.float32); k[n // 2, :] = 1; ang = r.uniform(0, 180)
+    both = BAD3 and level == "strong" and r.random() < .35
+    if level != "none" and (r.random() < (.5 if not BAD3 else .92)):
+        defo = r.random() < .5 or both
+        if defo:
+            sg = (max(Wo, Ho) / 4000.0) * (r.uniform(.4, 1.4) if level == "mild" else (r.uniform(.6, 3.2) if not BAD3 else r.uniform(1.0, 4.5)))       # blur in frame pixels (not relative to the text), so small print suffers more
+            if BAD3: img = cv2.GaussianBlur(img, (0, 0), sg); P["defocus"] = sg      # (batch 2 never applied this blur: the call sat inside the comment; kept as is for reproducibility)
+        if not defo or both:
+            n = max(3, int((max(Wo, Ho) / 4000.0) * (r.uniform(2, 6) if level == "mild" else (r.uniform(3, 14) if not BAD3 else r.uniform(6, 24))))) | 1; k = np.zeros((n, n), np.float32); k[n // 2, :] = 1; ang = r.uniform(0, 180)
             M = cv2.getRotationMatrix2D((n / 2 - .5, n / 2 - .5), ang, 1); k = cv2.warpAffine(k, M, (n, n)); k /= max(k.sum(), 1e-6); img = cv2.filter2D(img, -1, k); P["motion"] = [n, ang]
     ns = (r.uniform(1, 4) if level == "mild" else r.uniform(2, 9)) * (2.5 if dim else 1) * (1 if level != "none" else .5)
-    img = img + np.random.RandomState(r.randrange(2 ** 31)).randn(*img.shape).astype(np.float32) * ns; P["noise"] = ns
+    if BAD3: ns = r.uniform(5, 14)                                   # low-light sensor noise
+    nz = np.random.RandomState(r.randrange(2 ** 31)).randn(*img.shape).astype(np.float32) * ns
+    if BAD3 and r.random() < .5: nz = cv2.GaussianBlur(nz, (0, 0), r.uniform(.6, 1.2)) * 1.6           # smeared by the phone's denoiser
+    img = img + nz; P["noise"] = ns
     img = np.clip(img, 0, 255).astype(np.uint8)
     if r.random() < .10: img = cv2.resize(cv2.resize(img, (Wo, max(Ho // 2, 2)), interpolation=cv2.INTER_AREA), (Wo, Ho), interpolation=cv2.INTER_LINEAR); P["half_vres"] = True
     return img, w, P
