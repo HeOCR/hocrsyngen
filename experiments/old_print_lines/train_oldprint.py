@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 import runpy
 import sys
@@ -32,6 +33,21 @@ def main():
     cv2.setNumThreads(1)
     imaug.OldPrintLossMask = OldPrintLossMask
     script = Path(imaug.__file__).resolve().parents[3] / "tools" / "train.py"
+    if os.environ.get("OLDPRINT_CPU_DICE") == "1":
+        loss_path = script.parents[1] / "ppocr/losses/det_basic_loss.py"
+        code = loss_path.read_text()
+        marker = "        positive_loss = positive * loss\n"
+        if code.count(marker) != 1:
+            raise ValueError("pinned PaddleOCR loss has moved")
+        if "oldprint_dice_count" not in code:
+            # With binary masks and scalar DiceLoss, all selected pixels contribute that scalar.
+            equivalent = '''        if self.main_loss_type == "DiceLoss":
+            oldprint_dice_count = positive_count + negative_count
+            balanced = loss * (oldprint_dice_count / (oldprint_dice_count + self.eps))
+            return (balanced, loss) if self.return_origin else balanced
+
+'''
+            loss_path.write_text(code.replace(marker, equivalent + marker))
     program = script.with_name("program.py")
     code = program.read_text()
     marker = "            global_step += 1\n"

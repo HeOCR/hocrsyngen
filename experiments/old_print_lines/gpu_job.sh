@@ -59,7 +59,7 @@ PY
     printf 'fine-tuning PP-OCRv5 mobile\n' > keep/status.txt
     export CUDA_VISIBLE_DEVICES=0 PYTHONPATH="$PWD/runtime/paddleocr"
     if [[ ${USE_CPU:-0} == 1 ]]; then
-        export OMP_NUM_THREADS=12 MKL_NUM_THREADS=12
+        export OMP_NUM_THREADS=12 MKL_NUM_THREADS=12 OLDPRINT_CPU_DICE=1
         unset CUDA_VISIBLE_DEVICES OMP_THREAD_LIMIT
     fi
     train_status=0

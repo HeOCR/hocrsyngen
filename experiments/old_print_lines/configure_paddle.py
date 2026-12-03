@@ -23,7 +23,7 @@ def main():
                          d2s_train_image_shape=[3, 1536, 1536], seed=20261203)
     cfg["Optimizer"]["lr"].update(learning_rate=0.00025, warmup_epoch=1)
     if args.cpu:
-        cfg["Global"].update(use_gpu=False, oldprint_save_batches=100)
+        cfg["Global"].update(use_gpu=False, oldprint_save_batches=5, print_batch_step=5)
     train, evaluation = cfg["Train"], cfg["Eval"]
     train["loader"].update(batch_size_per_card=4, num_workers=3)
     for group, name in [(train, "train.txt"), (evaluation, "dev-full-regions.txt")]:
