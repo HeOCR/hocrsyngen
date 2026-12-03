@@ -88,7 +88,7 @@ def paragraph(r, n=None, mix=.25):
         t = real_chunk(r, (n or r.randint(2, 5)) * 2)
         if r.random() < mix:
             w = t.split(); w.insert(r.randrange(len(w) + 1), wrap_tok(r, mixed_token(r) or pick(r, LATW))); t = " ".join(w)
-        if os.environ.get("SHARP") and r.random() < .6:          # many more figures and Latin words inside running text
+        if os.environ.get("SHARP") and r.random() < .75:          # many more figures and Latin words inside running text
             w = t.split()
             for _ in range(r.randint(2, max(3, len(w) // 7))): w.insert(r.randrange(len(w) + 1), wrap_tok(r, mixed_token(r) or pick(r, LATW)))
             t = " ".join(w)

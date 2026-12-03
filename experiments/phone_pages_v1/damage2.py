@@ -137,16 +137,22 @@ def damage_sharp(r, flat, W, H, lh, level):
     page = np.clip(page, 0, 255).astype(np.float32); page = page * (1 - thin) + cv2.dilate(page, np.ones((3, 3), np.uint8)) * thin
     img = np.clip(page, 0, 255)[..., None] * tint[None, None, :] * mask + bg * (1 - mask)
     dim = r.random() < .06; P["dim"] = dim; P["group"] = "hard" if dim else "main"
-    yy, xx = np.mgrid[0:Ho, 0:Wo].astype(np.float32); st = r.uniform(.18, .40) if dim else r.uniform(.03, .18); ang = r.uniform(0, 2 * math.pi)
+    yy, xx = np.mgrid[0:Ho, 0:Wo].astype(np.float32); st = r.uniform(.18, .40) if dim else r.uniform(.06, .36); ang = r.uniform(0, 2 * math.pi)
     img *= (1 - st * (((xx / Wo - .5) * math.cos(ang) + (yy / Ho - .5) * math.sin(ang)) + .5))[..., None]; P["light"] = st; del yy, xx
     pm = mask[..., 0] > .98; T = r.uniform(115, 160) if dim else r.uniform(187, 222); P["paper_target"] = T
     if pm.sum() > 100:
         lum = img.mean(-1)[pm]; img *= float(np.clip(T / max(float(np.percentile(lum, 90)), 1), .3, 4))
         lum = np.clip(img, 0, 255).mean(-1)[pm]; p90, p2 = float(np.percentile(lum, 90)), float(np.percentile(lum, 2)); span = p90 - p2
-        want = r.uniform(85, 120) if dim else r.uniform(135, 180)           # ink-to-paper contrast as measured on real photos
+        want = r.uniform(85, 120) if dim else r.uniform(148, 192)           # ink-to-paper contrast as measured on real photos
         k = float(np.clip(want / max(span, 5), .4, 2.0)); img = p90 - (p90 - img) * k; P["contrast_stretch"] = k
-    sg = r.uniform(1.0, 1.8) if dim else r.uniform(0, .6) if level != "strong" else r.uniform(.3, .9)     # slight softness in frame pixels
-    if sg > .25: img = cv2.GaussianBlur(img, (0, 0), sg); P["soft_sigma_px"] = round(sg, 2)
+    sg = r.uniform(1.0, 1.8) if dim else r.uniform(0, .45) if level != "strong" else r.uniform(.25, .75)     # slight softness in frame pixels
+    extra = 0.0 if dim else r.uniform(.2, .75)          # a camera's blur differs by direction: vertical strokes stay a little sharper than horizontal ones
+    if not dim: img = np.clip(img, 0, 255)
+    lift = 0.0 if dim else r.uniform(4, 40)            # a camera never delivers pure black ink; the paper level stays where it is
+    if lift and pm.sum() > 100: img = lift + img * (1 - lift / max(float(np.percentile(img.mean(-1)[pm], 90)), 60))
+    sy = math.hypot(sg, extra)
+    if sy > .25: img = cv2.GaussianBlur(img, (0, 0), sigmaX=max(sg, .05), sigmaY=sy)
+    P["soft_sigma_px"] = round(sg, 2); P["soft_sigma_y_px"] = round(sy, 2); P["black_lift"] = round(lift, 1)
     ns = r.uniform(.8, 3.0) * (1.8 if dim else 1.0); P["noise"] = ns
     img = img + np.random.RandomState(r.randrange(2 ** 31)).randn(*img.shape).astype(np.float32) * ns
     return np.clip(img, 0, 255).astype(np.uint8), w, P

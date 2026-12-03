@@ -196,7 +196,7 @@ if os.environ.get('FIGS'):                        # batch 3c: lone figures, ×¡/×
 if os.environ.get('PUBLIC_MIX'):                  # public variant: harder, more varied mix (spreads, 3-4 columns, many-number ruled tables, small print)
     LAYOUTS['columns'] = (L_columns, 4.5); LAYOUTS['fulltable'] = (L_fulltable, 6.5); LAYOUTS['stats'] = (L_stats, 4.5); SMALL_W['spread'] = 2; SMALL_W['columns'] = 4
 if os.environ.get('SHARP'):                       # mostly full-width running text with many figures and Latin words; fewer narrow grids
-    for _n, _w in (("prose", 13), ("letter", 7), ("columns", 5), ("notice", 3), ("formlines", 2.5), ("invoice", 2), ("form", 1.7), ("stats", 1.5), ("fulltable", 1), ("sparse", .5), ("receipt", .7), ("checkform", 2), ("figures", 3)):
+    for _n, _w in (("prose", 23), ("letter", 11), ("columns", 5), ("notice", 3), ("formlines", 2.5), ("invoice", 3), ("form", 1.7), ("stats", 2.5), ("fulltable", 1.5), ("sparse", .4), ("receipt", .6), ("checkform", 1.5), ("figures", 3.5)):
         if _n in LAYOUTS: LAYOUTS[_n] = (LAYOUTS[_n][0], _w)
     LAYOUTS.pop('spread', None); NC_CHOICES[:] = [2]
 def build(seed, layout=None):
