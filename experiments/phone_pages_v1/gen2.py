@@ -56,6 +56,8 @@ def make(args):
             quad = quad_of(w, k, Wo0, Ho0, box); qe = quad_of(w, k, Wo0, Ho0, box, pad)
             vis = any(-2 <= x <= Wo + 2 and -2 <= y <= Ho + 2 for x, y in quad); full = all(-2 <= x <= Wo + 2 and -2 <= y <= Ho + 2 for x, y in qe)
             lid = f"{pid}-L{i:03d}"; crop = None
+            if os.environ.get("SHARP"):          # a line drawn partly off the paper is clipped in the picture: no crop, and not visible
+                inpage = box[0] >= -1 and box[1] >= -1 and box[2] <= p.W + 1 and box[3] <= p.H + 1; full = full and inpage; vis = vis and inpage
             if full:
                 cw = max(int((box[2] - box[0] + 2 * pad) * sc), 8); ch = max(int((hh + 2 * pad) * sc), 8)
                 pl = poly_of(w, k, Wo0, Ho0, (box[0] - pad, box[1] - pad, box[2] + pad, box[3] + pad), 17)     # dense outline of the padded box: top edge left to right, then bottom edge right to left
@@ -87,7 +89,7 @@ def make(args):
         np.savez_compressed(out / "warp" / f"{pid}.npz", fwd_xy=fr, fwd_grid_step=32, inv_xy=inv_xy, inv_grid_step=16)
         lab = {"schema": SCHEMA, "page_id": pid, "source_page_id": pid, "layout": p.layout, "small_print_factor": getattr(p, "small", 0), "page_size_name": p.size_name, "flat_size": [p.W, p.H], "image_size": [Wo, Ho], "has_table": bool(p.tables),
                "orientation": {"cw_degrees_in_stored_pixels": 90 * k, "exif_orientation_tag": tag, "rotated_save_without_tag": bool(k and tag is None)}, "declared_dpi": dpi, "jpeg_quality": q,
-               "flat_scale_in_label_units": 1, "overlap_checked": True, "damage": {kk: (v if not isinstance(v, tuple) else list(v)) for kk, v in P.items()}, "image": f"images/{pid}.jpg", "flat": f"flat/{pid}.png", "warp": f"warp/{pid}.npz", "lines": lines, "marks": marks, "tables": tables, "rules": rules}
+               "flat_scale_in_label_units": 1, "group": P.get("group", "main"), "fonts": sorted({l["font"] for l in lines}), "overlap_checked": True, "damage": {kk: (v if not isinstance(v, tuple) else list(v)) for kk, v in P.items()}, "image": f"images/{pid}.jpg", "flat": f"flat/{pid}.png", "warp": f"warp/{pid}.npz", "lines": lines, "marks": marks, "tables": tables, "rules": rules}
         (out / "labels" / f"{pid}.json").write_text(json.dumps(lab, ensure_ascii=False))
         if os.environ.get("GOLD_BY_CAPTURE"):
             (out / "gold-by-capture").mkdir(exist_ok=True)

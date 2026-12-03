@@ -114,7 +114,7 @@ def damage_sharp(r, flat, W, H, lh, level):
     """SHARP mode (after modern's real-vs-synthetic line measures): a full-resolution phone frame with the page filling it, large letters, almost no blur, light sensor noise;
     about 15% of pages dim and unevenly lit at the strength of real dim photos (paper 115-150)."""
     P = {"level": level, "version": 2, "sharp": True, "size_class": "big"}
-    L = r.uniform(3200, 4032); a = r.choices([.75, .5625], [.85, .15])[0]; portrait = H >= W
+    L = r.uniform(3250, 3900); a = r.choices([.75, .5625], [.85, .15])[0]; portrait = H >= W
     Wo, Ho = (int(L * a), int(L)) if portrait else (int(L), int(L * a))
     frac = r.uniform(.92, 1.0); sc = min(Wo * frac / W, Ho * frac / H); P.update(page_fraction=frac, frame=[Wo, Ho], page_scale=sc, line_px=lh * sc)
     cx, cy = Wo / 2, Ho / 2; hw, hh = W * sc / 2, H * sc / 2
@@ -133,17 +133,19 @@ def damage_sharp(r, flat, W, H, lh, level):
     tint = np.array([r.uniform(.965, 1.0), r.uniform(.975, 1.0), r.uniform(.96, 1.0)], np.float32)
     bg, bk = background(r, Wo, Ho); P["background"] = bk
     if bk == "bank": P["bank_patch"] = background.last
+    thin = r.uniform(0, .9); P["thinned"] = round(thin, 2)          # real prints photograph with thinner strokes than the flat render: blend in a one-pixel dilation of the paper
+    page = np.clip(page, 0, 255).astype(np.float32); page = page * (1 - thin) + cv2.dilate(page, np.ones((3, 3), np.uint8)) * thin
     img = np.clip(page, 0, 255)[..., None] * tint[None, None, :] * mask + bg * (1 - mask)
-    dim = r.random() < .15; P["dim"] = dim
+    dim = r.random() < .06; P["dim"] = dim; P["group"] = "hard" if dim else "main"
     yy, xx = np.mgrid[0:Ho, 0:Wo].astype(np.float32); st = r.uniform(.18, .40) if dim else r.uniform(.03, .18); ang = r.uniform(0, 2 * math.pi)
     img *= (1 - st * (((xx / Wo - .5) * math.cos(ang) + (yy / Ho - .5) * math.sin(ang)) + .5))[..., None]; P["light"] = st; del yy, xx
-    pm = mask[..., 0] > .98; T = r.uniform(120, 160) if dim else r.uniform(180, 230); P["paper_target"] = T
+    pm = mask[..., 0] > .98; T = r.uniform(115, 160) if dim else r.uniform(187, 222); P["paper_target"] = T
     if pm.sum() > 100:
         lum = img.mean(-1)[pm]; img *= float(np.clip(T / max(float(np.percentile(lum, 90)), 1), .3, 4))
         lum = np.clip(img, 0, 255).mean(-1)[pm]; p90, p2 = float(np.percentile(lum, 90)), float(np.percentile(lum, 2)); span = p90 - p2
-        want = r.uniform(90, 125) if dim else r.uniform(120, 165)           # ink-to-paper contrast as measured on real photos
+        want = r.uniform(85, 120) if dim else r.uniform(135, 180)           # ink-to-paper contrast as measured on real photos
         k = float(np.clip(want / max(span, 5), .4, 2.0)); img = p90 - (p90 - img) * k; P["contrast_stretch"] = k
-    sg = r.uniform(0, .7) if level != "strong" else r.uniform(.5, 1.4)     # slight softness in frame pixels
+    sg = r.uniform(1.0, 1.8) if dim else r.uniform(0, .6) if level != "strong" else r.uniform(.3, .9)     # slight softness in frame pixels
     if sg > .25: img = cv2.GaussianBlur(img, (0, 0), sg); P["soft_sigma_px"] = round(sg, 2)
     ns = r.uniform(.8, 3.0) * (1.8 if dim else 1.0); P["noise"] = ns
     img = img + np.random.RandomState(r.randrange(2 ** 31)).randn(*img.shape).astype(np.float32) * ns

@@ -11,7 +11,7 @@ FONTS = [f for f in FONTS if not _reserved.search(f["name"] + " " + Path(f["file
 if os.environ.get("SHARP"):          # thinner strokes: regular weights five times as often as bold ones; FONT_EXTRA fonts take about a tenth of the picks
     FONTS = [f for f in FONTS if not re.search(r"Fade|80s|Wet|Glitch|Dirt|Spray|Burned|Marker|Doodle|Puddles", f["name"])]     # display fonts nobody prints documents in
     _heavy = re.compile(r"Bold|Black|Heavy|ExtraBold|SemiBold", re.I)
-    FONTS = [f for f in FONTS for _ in range(1 if _heavy.search(f["name"]) else 5)]
+    FONTS = [f for f in FONTS for _ in range(1 if _heavy.search(f["name"]) else 12)]
     if os.environ.get("FONT_EXTRA"):
         _x = F.load_paths(os.environ["FONT_EXTRA"].split(",")); FONTS += _x * max(1, len(FONTS) // (9 * len(_x)))
 SUBS = {"₪": 'ש"ח', "״": '"', "׳": "'", "‘": "'", "’": "'", "–": "-"}
