@@ -10,7 +10,7 @@ trap 'rm -rf runtime' EXIT
     python3 -m venv runtime/venv
     source runtime/venv/bin/activate
     python -m pip install -q requests huggingface_hub pyarrow
-    python in/leaf_catalog.py keep
+    python in/leaf_catalog.py keep "$@"
 ) &
 child=$!
 if wait "$child"; then

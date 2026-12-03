@@ -50,6 +50,7 @@ class Sources:
         self.commons = requests.Session()
         self.commons.headers['User-Agent'] = 'HeOCR leaf catalogue (https://github.com/HeOCR/hocrsyngen)'
         self.commons_refused = False
+        self.commons_files = {}
         self.ia_metadata = {}
 
     def ia_get(self, url):
@@ -145,21 +146,34 @@ class Sources:
             raise Unverified("commons_refused")
         if not filename or not re.fullmatch(r"[a-f0-9]{40}", digest):
             raise Unverified("commons_file_or_digest_missing")
-        time.sleep(0.45)
-        query = {"action": "query", "format": "json", "formatversion": "2", "titles": f"File:{filename}",
-                 "prop": "imageinfo", "iiprop": "url|sha1|size|mime", "iiurlwidth": "2048",
-                 "iiurlparam": f"page{ordinal}-2048px"}
-        with self.commons.get("https://commons.wikimedia.org/w/api.php", params=query, timeout=20) as response:
-            if response.status_code in (403, 429):
-                self.commons_refused = True
-                raise Unverified("commons_refused")
-            response.raise_for_status()
-            page = response.json()["query"]["pages"][0]
-            file = page.get("imageinfo", [{}])[0]
-        link = file.get("thumburl", "")
-        if (file.get("sha1") != digest or urlsplit(link).hostname != "upload.wikimedia.org"
-                or not re.search(fr"/page{ordinal}-\d+px-", urlsplit(link).path)):
+        key = filename, digest
+        if key not in self.commons_files:
+            time.sleep(0.45)
+            query = {"action": "query", "format": "json", "formatversion": "2", "titles": f"File:{filename}",
+                     "prop": "imageinfo", "iiprop": "url|sha1|size|mime", "iiurlwidth": "2048",
+                     "iiurlparam": "page1-2048px"}
+            with self.commons.get("https://commons.wikimedia.org/w/api.php", params=query, timeout=20) as response:
+                if response.status_code in (403, 429):
+                    self.commons_refused = True
+                    raise Unverified("commons_refused")
+                response.raise_for_status()
+                page = response.json()["query"]["pages"][0]
+                file = page.get("imageinfo", [{}])[0]
+            thumbnail = urlsplit(file.get("thumburl", ""))
+            canvas = re.search(r"/(?:lossy-)?page1-(?=\d+px-)", thumbnail.path)
+            if (file.get("sha1") != digest or thumbnail.scheme != "https" or thumbnail.query
+                    or thumbnail.hostname not in {"upload.wikimedia.org", "thumb.wikimedia.org"}
+                    or file.get("mime") not in {"application/pdf", "image/vnd.djvu"}
+                    or not isinstance(file.get("pagecount"), int) or not canvas):
+                self.commons_files[key] = None
+            else:
+                self.commons_files[key] = thumbnail, file["pagecount"], canvas.end() - 2
+        match = self.commons_files[key]
+        if match is None or not 1 <= ordinal <= match[1]:
             raise Unverified("commons_render_does_not_match_file_and_page")
+        thumbnail, _, position = match
+        path = thumbnail.path
+        link = thumbnail._replace(path=path[:position] + str(ordinal) + path[position + 1:]).geturl()
         return {"book": filename, "leaf": ordinal, "leaf_url": link,
                 "mapping": "commons_pinned_file_page_render", "mapping_sha1": digest,
                 "native_coordinates": "requires_raster_check"}
