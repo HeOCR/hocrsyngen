@@ -91,7 +91,7 @@ Set `DATA_REV={args.revision}` and use the [pinned checkout and data preparation
 CUDA_VISIBLE_DEVICES=0 PYTHONPATH="$PWD/paddleocr" python "$SCRIPT/train_oldprint.py" -c oldprint.yml
 ```
 
-Compare the first checkpoint and later checkpoints on the same real development pages. In the controlled synthetic diagnostic, {"; ".join(synthetic_mark_cuts)}. Sweep crop padding separately from detector weights and track cross-column merges alongside mark clipping. Real mark clipping has no verified denominator.
+Compare the first checkpoint and later checkpoints on the same real development pages. In the controlled synthetic diagnostic, {" and ".join(synthetic_mark_cuts)}. Sweep crop padding separately from detector weights and track cross-column merges alongside mark clipping. Real mark clipping has no verified denominator.
 
 Export the chosen checkpoint to ONNX and add it as an opt-in old-print route through HeOCR's existing photo detector, coordinate and crop interfaces. Keep reading order separate. Registered evaluation remains with its owner.
 
