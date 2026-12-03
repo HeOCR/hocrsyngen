@@ -21,7 +21,8 @@ trap 'rm -rf runtime' EXIT
     python -m pip install -q ./runtime/heocr opencv-python-headless huggingface_hub pyarrow requests
 
     printf 'verifying detector models\n' > keep/job-status.txt
-    export HEOCR_MODELS="$PWD/runtime/models" TESSDATA_PREFIX="$PWD/runtime/models"
+    export HEOCR_MODELS="$PWD/runtime/models"
+    unset TESSDATA_PREFIX
     python - <<'PY'
 from heocr.models import download
 from heocr.ocr.tesseract import Tesseract
@@ -33,7 +34,7 @@ PY
     printf 'building data\n' > keep/job-status.txt
     gzip -dc in/approved-candidates.jsonl.gz > runtime/approved.jsonl
     python in/pod_build.py runtime/approved.jsonl in/train-zip-order.json in/layout-priors.json \
-      keep runtime/scans --jobs "${CORES:-16}" --acquire-minutes 300
+      keep runtime/scans --jobs "${CORES:-16}" --acquire-minutes "${ACQUIRE_MINUTES:-290}"
     shopt -s nullglob
     detector="$HEOCR_MODELS/ppocrv5_mobile_det.onnx"
     dev=(keep/real/dev-*.tar)
