@@ -14,6 +14,7 @@ def main():
     parser.add_argument("packed", type=Path)
     parser.add_argument("pretrained", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--cpu", action="store_true")
     args = parser.parse_args()
     cfg = yaml.safe_load(args.upstream.read_text())
     cfg["Global"].update(epoch_num=8, save_epoch_step=1, print_batch_step=25,
@@ -21,6 +22,8 @@ def main():
                          eval_batch_step=[0, 500000], pretrained_model=str(args.pretrained.resolve()),
                          d2s_train_image_shape=[3, 1536, 1536], seed=20261203)
     cfg["Optimizer"]["lr"].update(learning_rate=0.00025, warmup_epoch=1)
+    if args.cpu:
+        cfg["Global"].update(use_gpu=False, oldprint_save_batches=100)
     train, evaluation = cfg["Train"], cfg["Eval"]
     train["loader"].update(batch_size_per_card=4, num_workers=3)
     for group, name in [(train, "train.txt"), (evaluation, "dev-full-regions.txt")]:
