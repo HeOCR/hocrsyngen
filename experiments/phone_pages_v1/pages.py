@@ -14,6 +14,11 @@ if os.environ.get("SHARP"):          # thinner strokes: regular weights five tim
     FONTS = [f for f in FONTS for _ in range(1 if _heavy.search(f["name"]) else 12)]
     if os.environ.get("FONT_EXTRA"):
         _x = F.load_paths(os.environ["FONT_EXTRA"].split(",")); FONTS += _x * max(1, len(FONTS) // (9 * len(_x)))
+    if os.environ.get("FONT_EXTRA_DIR"):     # a folder of further open fonts: together FONT_EXTRA_SHARE of the picks; FreeSerif first, plain text faces before bold, slanted and display ones
+        _y = [f for f in F.load_paths(sorted(p for p in Path(os.environ["FONT_EXTRA_DIR"]).iterdir() if p.suffix.lower() in (".ttf", ".otf"))) if not _reserved.search(f["name"])]
+        _w = lambda n: 40 if n == "FreeSerif" else 1 if re.search(r"Bold|Italic|Oblique|Karantina|Fredoka|Suez|Mono", n) else 4 if re.match(r"(FreeSans|DejaVuSans|OpenSans)", n) else 3
+        _y = [f for f in _y for _ in range(_w(f["name"]))]; _s = float(os.environ.get("FONT_EXTRA_SHARE", ".25"))
+        _k = max(1, round(_s * len(FONTS) / ((1 - _s) * len(_y)))); FONTS += _y * _k
 SUBS = {"₪": 'ש"ח', "״": '"', "׳": "'", "‘": "'", "’": "'", "–": "-"}
 def font_obj(rec, size):
     k = (rec["file"], int(size))
