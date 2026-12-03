@@ -252,7 +252,7 @@ def compose(index, seed, bank, geometry, priors):
     for block in layout(kind, rng, geometry, priors):
         x0, y0, x1, y1 = (round(a * b) for a, b in zip(block.bounds, (width, height, width, height)))
         body_height = max(10, block.height + rng.randint(-2, 3))
-        step = body_height + (16 if block.region == "verse" else rng.randint(9, 12))
+        step = body_height + (16 if block.region == "verse" else rng.randint(12, 15))
         for number, y in enumerate(range(y0 + 6, y1 - body_height - 6, step)):
             if block.region == "verse" and number % 5 == 4:
                 continue
@@ -279,6 +279,22 @@ def compose(index, seed, bank, geometry, priors):
                    "seed": seed + index, "width": width, "height": height, "lines": lines}
 
 
+def check_geometry(paper, page):
+    known = []
+    for expected, line in enumerate(page["lines"]):
+        x0, y0, x1, y1 = line["bbox"]
+        if (line["reading_order"] != expected
+                or not (0 <= x0 < x1 <= page["width"] and 0 <= y0 < y1 <= page["height"])):
+            raise ValueError("synthetic line area or reading order is invalid")
+        if any(min(x1, b[2]) > max(x0, b[0]) and min(y1, b[3]) > max(y0, b[1]) for b in known):
+            raise ValueError("synthetic line rectangles overlap")
+        known.append(line["bbox"])
+        for mark in line["marks"]:
+            if not all(x0 <= x < x1 and y0 <= y < y1 and paper[y, x, 1] == 30
+                       for x, y in mark["points"]):
+                raise ValueError("synthetic mark does not match its pixels")
+
+
 def generate(bank_path, out, start, count, seed, priors=None):
     bank, entries = load_bank(bank_path)
     geometry = measured_geometry(entries)
@@ -287,6 +303,7 @@ def generate(bank_path, out, start, count, seed, priors=None):
         pages = []
         for index in range(start, start + count):
             paper, page = compose(index, seed, bank, geometry, priors)
+            check_geometry(paper, page)
             # Every tenth page in each layout is diagnostics-only.
             page["split"] = "dev" if index // len(KINDS) % 10 == 9 else "train"
             page["image"] = f'pages/{page["id"]}.png'
