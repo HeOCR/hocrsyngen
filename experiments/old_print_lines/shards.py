@@ -101,14 +101,22 @@ def record_page(page, raw):
     return result
 
 
-def make_shard(approved, raw, path, outcomes):
+def make_shard(approved, raw, path, outcomes, jobs=2):
     counts = Counter(outcomes)
     usable = [page for page, status in zip(approved, outcomes, strict=True)
               if status in ("cached", "downloaded", "range_downloaded")]
-    with tarfile.open(path, "w") as archive, ThreadPoolExecutor(max_workers=2) as pool:
+    @contextmanager
+    def records():
+        if jobs == 1:
+            yield map(lambda page: record_page(page, raw), usable)
+        else:
+            with ThreadPoolExecutor(max_workers=jobs) as pool:
+                yield pool.map(lambda page: record_page(page, raw), usable)
+
+    with tarfile.open(path, "w") as archive, records() as all_records:
         manifest = []
-        for records in pool.map(lambda page: record_page(page, raw), usable):
-            for page, image, area in records:
+        for page_records in all_records:
+            for page, image, area in page_records:
                 put_bytes(archive, page["image"], image)
                 put_bytes(archive, page["area_mask"], area)
                 if page["kind"] == "real_page":

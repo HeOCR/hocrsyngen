@@ -27,7 +27,7 @@ from shards import PrivateHub
 from synthesize import manifest
 
 
-def process(shard, detect):
+def process(shard, detect, jobs):
     def unpack(archive):
         for page in manifest(archive):
             if page["split"] != "dev" or page["kind"] == "complete_region":
@@ -35,8 +35,12 @@ def process(shard, detect):
             with archive.extractfile(page["image"]) as image:
                 yield page, image.read()
 
-    with tarfile.open(shard) as archive, ThreadPoolExecutor(max_workers=2) as pool:
-        yield from pool.map(detect, unpack(archive))
+    with tarfile.open(shard) as archive:
+        if jobs == 1:
+            yield from map(detect, unpack(archive))
+        else:
+            with ThreadPoolExecutor(max_workers=jobs) as pool:
+                yield from pool.map(detect, unpack(archive))
 
 
 def main():
@@ -51,6 +55,8 @@ def main():
     mode.add_argument("--synthetic-index", type=Path)
     cli.add_argument("--repo")
     cli.add_argument("--expected-dev-shards", type=int)
+    cli.add_argument("--jobs", type=int, choices=range(1, 4), default=1,
+                     help="parallel detector workers, each with one Tesseract child")
     args = cli.parse_args()
     cv2.setNumThreads(1)
     tess = Tesseract.find(model="heocr_modern_measured", psm=3)
@@ -78,7 +84,7 @@ def main():
     verified_shards = []
 
     def fold(path):
-        for page, totals in process(path, detect):
+        for page, totals in process(path, detect, args.jobs):
             if page["id"] in measured:
                 raise ValueError("development page measured twice")
             measured.add(page["id"])

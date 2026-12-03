@@ -49,7 +49,9 @@ def main():
     cli.add_argument("real_metrics", type=Path)
     cli.add_argument("synthetic_metrics", type=Path)
     cli.add_argument("output", type=Path)
-    cli.add_argument("--revision", required=True, help="immutable revision containing all verified payloads")
+    destination = cli.add_mutually_exclusive_group(required=True)
+    destination.add_argument("--revision", help="immutable Hugging Face revision")
+    destination.add_argument("--archive", action="store_true", help="files returned in a verified private R2 archive")
     cli.add_argument("--pr-commit", required=True)
     args = cli.parse_args()
     real, synth = read(args.real_index), read(args.synthetic_index)
@@ -77,6 +79,8 @@ def main():
         marks = groups["all"]["all"]
         share = fraction(marks["lines_with_verified_marks_cut"], marks["found_lines_with_verified_marks"])
         synthetic_mark_cuts.append(f"{engine} clipped marks on {share} found marked lines")
+    location = ("Use the archive containing this report, with its SHA-256 from the private R2 manifest."
+                if args.archive else f"Set `DATA_REV={args.revision}`.")
     plan = f"""# Old Hebrew print detector pilot
 
 {data} The 1,000 synthetic pages span five layouts, with 900 for train and 100 for controlled mark diagnostics.
@@ -85,7 +89,7 @@ Real development only. Median unassigned ink was {real_dev["median_unassigned_in
 
 {main_table}
 
-Set `DATA_REV={args.revision}` and use the [pinned checkout and data preparation commands](https://github.com/HeOCR/hocrsyngen/blob/{args.pr_commit}/experiments/old_print_lines/PLAN.md). Use one secure RTX 4090 at 24 GB VRAM, 1,536 × 1,536 aspect-preserving inputs, batch 4 and a $3 hard cap. The live 3 December quote was $2.03 worst case for the two-hour pilot including startup.
+{location} Use the [pinned checkout and data preparation commands](https://github.com/HeOCR/hocrsyngen/blob/{args.pr_commit}/experiments/old_print_lines/PLAN.md). Use one secure RTX 4090 at 24 GB VRAM, 1,536 × 1,536 aspect-preserving inputs, batch 4 and a $3 hard cap. The live 3 December quote was $2.03 worst case for the two-hour pilot including startup.
 
 ```sh
 CUDA_VISIBLE_DEVICES=0 PYTHONPATH="$PWD/paddleocr" python "$SCRIPT/train_oldprint.py" -c oldprint.yml
@@ -109,7 +113,7 @@ The comparison uses {real_dev["pages"]} pages. Only annotated lines count. No re
 
 ## Controlled synthetic marks
 
-The comparison uses {syn_dev["pages"]} made-up pages excluded from detector training. The rendered mark coordinates are exact. Columns describe the synthetic diagnostic inputs and are not a measure on real old print.
+The comparison uses {syn_dev["pages"]} separate made-up diagnostic pages. The rendered mark coordinates are exact. The mark figures apply to these composites.
 
 {table(syn_dev, True)}
 """
