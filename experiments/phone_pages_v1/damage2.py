@@ -36,12 +36,17 @@ class Warp2:
             dx, dy = s.disp(x, y); x, y = x0 - dx, y0 - dy
         return x, y
 BAD3B = bool(os.environ.get("BAD3B"))             # batch 3b (after the error-by-damage numbers): line-relative blur on most pages, steep camera angles with a soft far end, sharp folds with dark or bright creases, fewer dark-only/shadow-only pages
-BAD3 = bool(os.environ.get("BAD3")) or BAD3B              # batch 3: bad photos (low light, noise, hand/phone shadows, strong blur, crumpling)
+SOFT = bool(os.environ.get("SOFT"))               # batch 3d (tables' feedback: half of the first 500 pages were unreadable): ~10% pages at the 3b strength, the rest soft with ONE dominant effect
+BAD3B = BAD3B or SOFT
+BAD3 = bool(os.environ.get("BAD3")) or BAD3B
+_ST = {"hard": False, "dom": None}              # batch 3: bad photos (low light, noise, hand/phone shadows, strong blur, crumpling)
 def bad_paper(r):
+    if SOFT and not _ST["hard"]: return r.uniform(95, 150) if _ST["dom"] == "dark" else r.uniform(150, 215)
     """wide range of exposures: real phones in weak light deliver paper at 125-190; 45-125 is the harder case kept for range"""
     u = r.random()
     return (r.uniform(150, 215) if u < .25 else r.uniform(125, 190) if u < .60 else r.uniform(90, 135) if u < .82 else r.uniform(45, 95)) if not BAD3B else (r.uniform(150, 215) if u < .32 else r.uniform(120, 190) if u < .72 else r.uniform(90, 135) if u < .92 else r.uniform(55, 95))
 def bad_noise(r, paper):
+    if SOFT and not _ST["hard"]: return r.uniform(4, 9) if _ST["dom"] == "dark" else r.uniform(1.0, 3.5)
     """most shots are lightly noisy (phones denoise); darker shots and a tail are noisier"""
     base = r.uniform(1.5, 5.0) if r.random() < .7 else r.uniform(5, 14)
     return base * (1.0 if paper > 130 else 1.4 if paper > 90 else 1.8)
@@ -66,7 +71,7 @@ def shade_field(r, W, H, bends, strong):
             if r.random() < .5: sh *= 1 - dark / (1 + np.exp(np.clip(-(t - wd * r.choice([-1, 1])) / pen, -50, 50)))
             else: sh *= 1 - dark * np.exp(-(t / wd) ** 2)
             info.append("phone_shadow")
-    if r.random() < (.35 if strong else .12) if not BAD3 else r.random() < (.8 if not BAD3B else .45):       # hand / object shadow
+    if r.random() < (.35 if strong else .12) if not BAD3 else (r.random() < (.8 if not BAD3B else .45)) if not (SOFT and not _ST["hard"]) else (_ST["dom"] == "shadow"):       # hand / object shadow
         cx, cy = r.uniform(-.1, 1.1) * W, r.uniform(-.1, 1.1) * H; rx, ry = r.uniform(.12, .35) * W, r.uniform(.1, .3) * H; a = r.uniform(.15, .38) if not BAD3 else r.uniform(.3, .7)
         sh *= 1 - a * np.exp(-(((xx - cx) / rx) ** 2 + ((yy - cy) / ry) ** 2) ** 1.5); info.append("hand")
     return cv2.resize(np.clip(sh, .3, 1), (W, H), interpolation=cv2.INTER_CUBIC), info
@@ -100,17 +105,25 @@ def pick_bends(r, level):
             if BAD3B and level != "mild": fb.update(m=r.uniform(.05, .2), crease=r.choice([-1, 1]) * r.uniform(.15, .45), cw=r.uniform(1.5, 6.0))     # sharper fold, a dark or a bright crease
             out.append(fb)
         else: out.append({"t": "corner", "cx": r.choice([0, 1]) + r.uniform(-.05, .05), "cy": r.choice([0, 1]) + r.uniform(-.05, .05), "R": r.uniform(.15, .3), "L": r.uniform(.02, .07) * sc})
+    if SOFT and not _ST["hard"] and _ST["dom"] == "fold" and level != "mild":
+        for _ in range(r.randint(2, 3)): out.append({"t": "fold", "ang": r.choice([0, math.pi / 2]) + r.uniform(-.4, .4), "x0": r.uniform(.15, .85), "y0": r.uniform(.15, .85), "m": r.uniform(.03, .12), "crease": r.choice([-1, 1]) * r.uniform(.2, .5), "cw": r.uniform(1.5, 5.0)})
     if BAD3 and level != "mild":                                      # crumpled paper: several high-frequency ripples
-        for _ in range(r.randint(2, 5)): out.append({"t": "crumple", "a": r.uniform(.002, .007), "f": r.uniform(2.5, 7), "ph": r.uniform(0, 6.28), "b": r.uniform(.001, .005), "g": r.uniform(2, 6), "ph2": r.uniform(0, 6.28), "s": r.uniform(.04, .12)})
+        for _ in range(r.randint(2, 5) if not (SOFT and not _ST["hard"]) else r.randint(0, 3) if _ST["dom"] != "crumple" else r.randint(2, 4)): out.append({"t": "crumple", "a": r.uniform(.002, .007) * (0.5 if SOFT and not _ST["hard"] else 1), "f": r.uniform(2.5, 7), "ph": r.uniform(0, 6.28), "b": r.uniform(.001, .005), "g": r.uniform(2, 6), "ph2": r.uniform(0, 6.28), "s": r.uniform(.04, .12) * (0.5 if SOFT and not _ST["hard"] else 1)})
     return out
 def damage2(r, flat, W, H, lh, level, small=0):
     P = {"level": level, "version": 2}
+    if SOFT:
+        _ST["hard"] = r.random() < .10; _ST["dom"] = r.choice(["blur", "dark", "crumple", "fold", "angle", "shadow"]); P["soft_hard"] = _ST["hard"]; P["soft_dominant"] = None if _ST["hard"] else _ST["dom"]
     cl = r.choices(["big", "mid", "small"], [.7, .3, 0] if small else [.5, .3, .2])[0]; L = {"big": r.uniform(3000, 4032), "mid": r.uniform(1600, 3000), "small": r.uniform(900, 1600)}[cl]; P["size_class"] = cl
     portrait = H >= W; a = r.choices([.75, .5625, 1.0], [.7, .15, .15])[0]
     if a < 1: Wo, Ho = (int(L * a), int(L)) if portrait else (int(L), int(L * a))
     else: Wo = Ho = int(L)
     frac = r.uniform(.93, 1.0) if level == "none" else r.choices([r.uniform(.9, 1.0), r.uniform(.75, .9), r.uniform(.55, .75)], [.7, .22, .08])[0]; P["page_fraction"] = frac
-    sc = min(Wo * frac / W, Ho * frac / H); P["frame"] = [Wo, Ho]; P["page_scale"] = sc; P["line_px"] = lh * sc
+    sc = min(Wo * frac / W, Ho * frac / H)
+    if SOFT and not _ST["hard"] and lh * sc < 20 and r.random() < .85:          # line height at least 20 px on most pages: a bigger frame (phones go to 4032 px)
+        k = min(20 / (lh * sc), 4032 / max(Wo, Ho))
+        if k > 1: Wo, Ho = int(Wo * k), int(Ho * k); sc = min(Wo * frac / W, Ho * frac / H)
+    P["frame"] = [Wo, Ho]; P["page_scale"] = sc; P["line_px"] = lh * sc
     cx, cy = Wo / 2 + r.uniform(-.03, .03) * Wo * (1 - frac + .1), Ho / 2 + r.uniform(-.03, .03) * Ho * (1 - frac + .1); hw, hh = W * sc / 2, H * sc / 2
     tilt = 0.0 if level == "none" else math.radians(r.uniform(-3, 3) if level == "mild" else r.uniform(-9, 9)); jit = 0 if level == "none" else (0.025 if level == "mild" else 0.07)
     P["tilt_deg"] = math.degrees(tilt); P["persp"] = jit
@@ -118,7 +131,7 @@ def damage2(r, flat, W, H, lh, level, small=0):
     for sx, sy in [(-1, -1), (1, -1), (1, 1), (-1, 1)]:
         x, y = sx * hw, sy * hh; xr = x * math.cos(tilt) - y * math.sin(tilt); yr = x * math.sin(tilt) + y * math.cos(tilt)
         corners.append((cx + xr + r.uniform(-jit, jit) * hw, cy + yr + r.uniform(-jit, jit) * hh))
-    if BAD3B and level != "none" and r.random() < .3:                  # steep camera angle (35-55 deg): the far end is smaller; a soft far end is added after the warp
+    if BAD3B and level != "none" and r.random() < ((.3) if not SOFT else (.9 if _ST["dom"] == "angle" and not _ST["hard"] else .15)):                  # steep camera angle (35-55 deg): the far end is smaller; a soft far end is added after the warp
         f = r.uniform(.15, .42); far = 0 if r.random() < .8 else 2          # corners 0,1 are the top edge
         for i in ((0, 1) if far == 0 else (2, 3)):
             x, y = corners[i]; corners[i] = (cx + (x - cx) * (1 - f), y + (cy - y) * f * .55)
@@ -154,12 +167,12 @@ def damage2(r, flat, W, H, lh, level, small=0):
     lp = P["line_px"]
     if BAD3B:                                                         # blur scaled to the letters: motion 0.1-0.35 and focus disk radius 0.05-0.15 of a line height (a few stronger)
         if level != "none" and r.random() < .85:
-            ex = r.random() < .08; kind = r.choices(["motion", "focus", "both"], [.4, .4, .2])[0]
+            ex = r.random() < .08; kind = r.choices(["motion", "focus", "both"], [.4, .4, .2] if not (SOFT and not _ST["hard"]) else [.45, .45, .1])[0]
             if kind in ("focus", "both"):
-                R = lp * (r.uniform(.05, .15) if not ex else r.uniform(.15, .19)); rr = max(1, int(math.ceil(R))); k = np.zeros((2 * rr + 1, 2 * rr + 1), np.float32); cv2.circle(k, (rr, rr), max(int(round(R)), 1), 1, -1); k /= k.sum()
+                R = lp * ((r.uniform(.05, .15) if not ex else r.uniform(.15, .19)) if not (SOFT and not _ST["hard"]) else r.uniform(.02, .08)); rr = max(1, int(math.ceil(R))); k = np.zeros((2 * rr + 1, 2 * rr + 1), np.float32); cv2.circle(k, (rr, rr), max(int(round(R)), 1), 1, -1); k /= k.sum()
                 img = cv2.filter2D(img, -1, k); P["defocus_disk_px"] = round(R, 2); P["defocus_over_line_cfg"] = round(R / lp, 3)
             if kind in ("motion", "both"):
-                Lm = lp * (r.uniform(.1, .35) if not ex else r.uniform(.35, .55)); n = max(3, int(round(Lm))) | 1; k = np.zeros((n, n), np.float32); k[n // 2, :] = 1; ang = r.uniform(0, 180)
+                Lm = lp * ((r.uniform(.1, .35) if not ex else r.uniform(.35, .55)) if not (SOFT and not _ST["hard"]) else r.uniform(.05, .2)); n = max(3, int(round(Lm))) | 1; k = np.zeros((n, n), np.float32); k[n // 2, :] = 1; ang = r.uniform(0, 180)
                 M = cv2.getRotationMatrix2D((n / 2 - .5, n / 2 - .5), ang, 1); k = cv2.warpAffine(k, M, (n, n)); k /= max(k.sum(), 1e-6); img = cv2.filter2D(img, -1, k); P["motion"] = [n, ang]; P["motion_over_line_cfg"] = round(Lm / lp, 3)
         if P.get("steep"):                                            # soft far end: blend toward a blurred copy along the depth axis
             sgm = max(1.5, lp * .12); bl = cv2.GaussianBlur(img, (0, 0), sgm); ramp = np.linspace(1, 0, Ho, dtype=np.float32) if P["steep_far_top"] else np.linspace(0, 1, Ho, dtype=np.float32)
