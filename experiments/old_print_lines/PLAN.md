@@ -2,7 +2,7 @@
 
 Start from PaddleOCR's [full PP-OCRv5 mobile detection checkpoint](https://github.com/PaddlePaddle/PaddleOCR/blob/5cf92330404ea5860077b488557bdce2268e980e/docs/version3.x/pipeline_usage/OCR.en.md), not the generic backbone in the upstream training YAML. Use one secure RTX 4090 with 24 GB VRAM, CUDA 12.6, Python 3.11 and PaddlePaddle GPU 3.2.1. Budget two hours including an early epoch-one checkpoint and enforce a $3 cap. The live 3 December quote was $0.902/hour including disk and $2.03 worst case including startup. Requote at launch.
 
-Use 1,536 × 1,536 input with aspect-preserving scale and square padding. Batch 4, eight maximum epochs, Adam with 0.00025 initial learning rate, one warmup epoch and a checkpoint every epoch. Use training volumes only, plus the complete training region crops and synthetic training partition. Keep layout, reading order and region labels in the dataset metadata. The DB loss uses the line polygons and excludes unknown pixels from both masks. The packed label file also provides PaddleOCR's `###` ignore polygons.
+Use 1,536 × 1,536 input with aspect-preserving downsampling and square padding. Pad complete column sections at their original scale. Batch 4, eight maximum epochs, Adam with 0.00025 initial learning rate, one warmup epoch and a checkpoint every epoch. Use training volumes only, plus the complete training region crops and synthetic training partition. Keep layout, reading order and region labels in the dataset metadata. The DB loss uses the line polygons and excludes unknown pixels from both masks. The packed label file also provides PaddleOCR's `###` ignore polygons.
 
 On the GPU machine, with an authorized Hugging Face token in the environment and `SCRIPT` set to this experiment's absolute location:
 

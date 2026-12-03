@@ -41,20 +41,21 @@ def read_image(archive, member, mode=None):
 def convert(archive, page, size, destination):
     image = read_image(archive, page["image"], "RGB")
     h, w = image.shape[:2]
-    scale = size / max(w, h)
+    scale = min(1.0, size / max(w, h))
     width, height = max(1, round(w * scale)), max(1, round(h * scale))
+    left, top = (size - width) // 2, (size - height) // 2
     canvas = np.full((size, size, 3), 255, dtype=np.uint8)
-    canvas[:height, :width] = cv2.resize(image, (width, height), interpolation=cv2.INTER_AREA)
+    canvas[top:top + height, left:left + width] = cv2.resize(image, (width, height), interpolation=cv2.INTER_AREA)
     areas = np.full((size, size), BACKGROUND, dtype=np.uint8)
     if "area_mask" in page:
         mask = read_image(archive, page["area_mask"])
         if mask.shape != (h, w) or not np.isin(mask, (0, 1, 2)).all():
             raise ValueError("invalid pixel class map")
-        areas[:height, :width] = cv2.resize(mask, (width, height), interpolation=cv2.INTER_NEAREST)
+        areas[top:top + height, left:left + width] = cv2.resize(mask, (width, height), interpolation=cv2.INTER_NEAREST)
     truth = []
     for line in page["lines"]:
-        points = [[min(width - 1, round(x * width / w)),
-                   min(height - 1, round(y * height / h))] for x, y in line["polygon"]]
+        points = [[left + min(width - 1, round(x * width / w)),
+                   top + min(height - 1, round(y * height / h))] for x, y in line["polygon"]]
         truth.append({"transcription": "line", "points": points})
     truth.extend({"transcription": "###", "points": rect} for rect in rectangles(areas == IGNORE))
     areas_name = destination.with_suffix(".areas.png")
