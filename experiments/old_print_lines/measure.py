@@ -30,7 +30,10 @@ def rectangle(box):
 
 
 def photo_crops(detector, image):
-    found = detector.find(image)
+    return crop_polygons(detector.find(image))
+
+
+def crop_polygons(found):
     for index, piece in enumerate(found):
         w, h, back = pieces.frame(piece, near=pieces._near(found, index))
         # Use the same sampled edges as pieces.cut for a bent line.

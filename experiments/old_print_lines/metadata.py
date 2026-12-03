@@ -13,7 +13,6 @@ import struct
 import time
 
 from huggingface_hub import HfApi
-import pyarrow.parquet as pq
 import requests
 
 REPO = "HeOCR/hebrew-print-line-pairs"
@@ -73,6 +72,8 @@ class AnnotationRanges(io.RawIOBase):
                 time.sleep(attempt + 1)
 
     def footer(self):
+        import pyarrow.parquet as pq
+
         trailer = self.fetch(self.size - 8, self.size)
         length, magic = struct.unpack("<I4s", trailer)
         if magic != b"PAR1" or not 0 < length < min(16_000_000, self.size - 8):
@@ -114,6 +115,8 @@ def part_name(path):
 
 
 def extract(shard, work):
+    import pyarrow.parquet as pq
+
     part = part_name(shard.rfilename)
     name = shard.rfilename.replace("/", "_")
     target = work / f"{name}.jsonl"
