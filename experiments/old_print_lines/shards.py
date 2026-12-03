@@ -15,6 +15,7 @@ import os
 from pathlib import Path
 import shutil
 import tarfile
+import time
 
 import cv2
 from huggingface_hub import HfApi, hf_hub_url
@@ -204,15 +205,21 @@ class PrivateHub:
 
     def publish(self, path, relative):
         digest = sha_file(path)
-        with self.transfer():
+        for attempt in range(3):
             try:
-                result = self.api.upload_file(path_or_fileobj=path, path_in_repo=relative, repo_id=self.repo,
-                                              repo_type="dataset", commit_message=f"Add {relative}")
-                observed = self._download(relative, result.oid)
+                with self.transfer():
+                    result = self.api.upload_file(path_or_fileobj=path, path_in_repo=relative, repo_id=self.repo,
+                                                  repo_type="dataset", commit_message=f"Add {relative}")
+                    observed = self._download(relative, result.oid)
+                break
+            except (requests.ConnectionError, requests.Timeout) as error:
+                if attempt == 2:
+                    raise ValueError(f"private shard transfer failed ({type(error).__name__})") from None
+                time.sleep(2 ** (attempt + 1))
             except Exception as error:
                 raise ValueError(f"private shard transfer failed ({type(error).__name__})") from None
-            if observed != digest:
-                raise ValueError("published artifact SHA-256 differs from the local shard")
+        if observed != digest:
+            raise ValueError("published artifact SHA-256 differs from the local shard")
         return {"path": relative, "sha256": digest, "revision": result.oid, "bytes": path.stat().st_size}
 
 
