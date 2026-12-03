@@ -1,0 +1,270 @@
+"""Build, verify, publish and retire one approved page shard at a time."""
+
+from __future__ import annotations
+
+import argparse
+from collections import Counter, defaultdict, deque
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+import fcntl
+import hashlib
+import io
+import json
+import math
+import os
+from pathlib import Path
+import shutil
+import tarfile
+
+import cv2
+from huggingface_hub import HfApi, hf_hub_url
+import numpy as np
+from PIL import Image
+import requests
+
+from acquire import ArchiveSource
+from areas import classify, crop_record
+from build import rows, select
+from metadata import REVISION, native_page
+
+
+def put_bytes(archive, name, data):
+    record = tarfile.TarInfo(name)
+    record.size = len(data)
+    archive.addfile(record, io.BytesIO(data))
+
+
+def encode(array, fmt="PNG", *, quality=94):
+    out = io.BytesIO()
+    image = Image.fromarray(array)
+    if fmt == "CLASS":
+        image = image.convert("P")
+        image.putpalette([0, 0, 0, 215, 215, 215, 75, 170, 100] + [0, 0, 0] * 253)
+        fmt = "PNG"
+    if fmt == "JPEG":
+        image.save(out, fmt, quality=quality)
+    else:
+        image.save(out, fmt, compress_level=2)
+    return out.getvalue()
+
+
+def page_raster(raw, page):
+    data = (raw / f'{page["id"]}.jp2').read_bytes()
+    if hashlib.sha256(data).hexdigest() != page["scan_sha256"]:
+        raise ValueError("source image hash changed")
+    with Image.open(io.BytesIO(data)) as image:
+        original = np.asarray(image.convert("L"))
+    source_height, source_width = original.shape
+    long_edge = 2560 if page["split"] == "dev" else 2048
+    scale = min(1, long_edge / max(original.shape))
+    height, width = max(1, round(source_height * scale)), max(1, round(source_width * scale))
+    gray = cv2.resize(original, (width, height), interpolation=cv2.INTER_AREA)
+    lines = []
+    for line in page["lines"]:
+        x0, y0, x1, y1 = line["bbox"]
+        if not 0 <= x0 < x1 <= source_width or not 0 <= y0 < y1 <= source_height:
+            raise ValueError("annotation outside its pinned source")
+        left, top = math.floor(x0 * width / source_width), math.floor(y0 * height / source_height)
+        right, bottom = math.ceil(x1 * width / source_width), math.ceil(y1 * height / source_height)
+        lines.append({**line, "source_bbox": line["bbox"], "bbox": [left, top, right, bottom],
+                      "polygon": [[left, top], [right, top], [right, bottom], [left, bottom]]})
+    return {**page, "lines": lines, "width": width, "height": height,
+            "source_width": source_width, "source_height": source_height}, gray
+
+
+def record_page(page, raw):
+    page, gray = page_raster(raw, page)
+    areas, columns, unknown = classify(page, gray)
+    page = {**page, "source_revision": REVISION, "kind": "real_page", "unassigned_ink_fraction": unknown,
+            "image": f'pages/{page["id"]}.jpg', "area_mask": f'areas/{page["id"]}.png'}
+    quality = 94 if page["split"] == "dev" else 88
+    data = encode(gray, "JPEG", quality=quality)
+    page["image_sha256"] = hashlib.sha256(data).hexdigest()
+    result = [(page, data, encode(areas, "CLASS"))]
+    for role, box, lines in columns:
+        crop = crop_record(page, role, box, lines)
+        crop["image"] = f'regions/{crop["id"]}.jpg'
+        crop["area_mask"] = f'areas/{crop["id"]}.png'
+        x0, y0, x1, y1 = box
+        data = encode(gray[y0:y1, x0:x1], "JPEG", quality=quality)
+        crop["image_sha256"] = hashlib.sha256(data).hexdigest()
+        result.append((crop, data, encode(areas[y0:y1, x0:x1], "CLASS")))
+    return result
+
+
+def make_shard(approved, raw, path, outcomes):
+    counts = Counter(outcomes)
+    usable = [page for page, status in zip(approved, outcomes, strict=True)
+              if status in ("cached", "downloaded")]
+    with tarfile.open(path, "w") as archive, ThreadPoolExecutor(max_workers=2) as pool:
+        manifest = []
+        for records in pool.map(lambda page: record_page(page, raw), usable):
+            for page, image, area in records:
+                put_bytes(archive, page["image"], image)
+                put_bytes(archive, page["area_mask"], area)
+                if page["kind"] == "real_page":
+                    counts["pages"] += 1
+                    counts[f'pages_{page["split"]}'] += 1
+                else:
+                    counts["complete_regions"] += 1
+                    counts[f'complete_{page["lines"][0]["region"]}'] += 1
+                manifest.append(page)
+        index = {"counts": dict(counts), "page_ids": [p["id"] for p in manifest if p["kind"] == "real_page"]}
+        put_bytes(archive, "manifest.jsonl",
+                  "".join(json.dumps(p, ensure_ascii=False, sort_keys=True) + "\n" for p in manifest).encode())
+        put_bytes(archive, "summary.json", json.dumps(index, sort_keys=True).encode())
+    return index
+
+
+def sha_file(path):
+    with path.open("rb") as handle:
+        return hashlib.file_digest(handle, "sha256").hexdigest()
+
+
+def across_books(pages):
+    books = defaultdict(deque)
+    for page in sorted(pages, key=lambda p: hashlib.sha256(p["id"].encode()).digest()):
+        books[page["book"]].append(page)
+    queues = list(books.values())
+    while queues:
+        for book in queues:
+            yield book.popleft()
+        queues = [book for book in queues if book]
+
+
+def batches(approved, size):
+    dev = [p for p in approved if p["split"] == "dev"]
+    train = list(across_books(p for p in approved if p["split"] == "train"))
+    groups = {"dev": dev, "train": train}
+    # Stage one shard from every training book before finishing development acquisition.
+    for split, index in [("dev", 0), ("train", 0)] + [
+        (split, n) for split in ("dev", "train")
+        for n in range(1, math.ceil(len(groups[split]) / size))
+    ]:
+        start = index * size
+        batch = groups[split][start:start + size]
+        if batch:
+            yield split, index, batch
+
+
+class PrivateHub:
+    def __init__(self, repo, token):
+        self.api = HfApi(token=token)
+        self.session = requests.Session()
+        self.session.headers["Authorization"] = f"Bearer {token}"
+        self.repo = repo
+        with self.transfer():
+            if not self.api.dataset_info(repo).private:
+                raise ValueError("dataset must be private")
+
+    @contextmanager
+    def transfer(self):
+        lock = os.environ.get("HEOCR_HUB_LOCK")
+        if not lock:
+            yield
+            return
+        with open(lock, "a", encoding="utf-8") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            yield
+
+    def _download(self, relative, revision, destination=None):
+        url = hf_hub_url(self.repo, relative, repo_type="dataset", revision=revision)
+        digest = hashlib.sha256()
+        with self.session.get(url, stream=True, timeout=(15, 60)) as response:
+            if not response.ok:
+                raise ValueError(f"private artifact readback failed with HTTP {response.status_code}")
+            for block in response.iter_content(512 * 1024):
+                digest.update(block)
+                if destination is not None:
+                    destination.write(block)
+        return digest.hexdigest()
+
+    def download(self, relative, revision, destination=None):
+        with self.transfer():
+            return self._download(relative, revision, destination)
+
+    def publish(self, path, relative):
+        digest = sha_file(path)
+        with self.transfer():
+            try:
+                result = self.api.upload_file(path_or_fileobj=path, path_in_repo=relative, repo_id=self.repo,
+                                              repo_type="dataset", commit_message=f"Add {relative}")
+                observed = self._download(relative, result.oid)
+            except Exception as error:
+                raise ValueError(f"private shard transfer failed ({type(error).__name__})") from None
+            if observed != digest:
+                raise ValueError("published artifact SHA-256 differs from the local shard")
+        return {"path": relative, "sha256": digest, "revision": result.oid, "bytes": path.stat().st_size}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("approved", type=Path)
+    parser.add_argument("work", type=Path)
+    parser.add_argument("repo")
+    parser.add_argument("--batch-size", type=int, default=96)
+    parser.add_argument("--delay", type=float, default=0.25)
+    parser.add_argument("--use-first-raw", type=Path)
+    parser.add_argument("--prefix", default="v1/real")
+    args = parser.parse_args()
+    if not 1 <= args.batch_size <= 250:
+        raise ValueError("shard size must be 1–250")
+    cv2.setNumThreads(1)
+    args.work.mkdir(parents=True, exist_ok=True)
+    approved = select(list(rows(args.approved)), 300)
+    if len({p["id"] for p in approved}) != len(approved):
+        raise ValueError("duplicate page ID")
+    if not all(native_page({"scan_url": p["scan_url"], "scan_digest": p["scan_sha256"]})
+               and p["image_licence_basis"] == "pd_il" and len(p["gate_input_sha256"]) == 64
+               for p in approved):
+        raise ValueError("expected gated, public-domain native leaves")
+    source = ArchiveSource(args.delay)
+    hub = PrivateHub(args.repo, os.environ["HF_TOKEN"])
+    aggregate = Counter()
+    index = args.work / "real-index.json"
+    if index.exists():
+        previous = json.loads(index.read_text())
+        if any(key.startswith("source_http_") for key in previous["counts"]):
+            raise ValueError("the source rejected acquisition in this run; do not restart it")
+        records = previous["shards"]
+        aggregate.update(previous["counts"])
+    else:
+        records = []
+    recorded = {record["path"] for record in records}
+    for split, index_in_split, batch in batches(approved, args.batch_size):
+        stem = f"{split}-{index_in_split:04d}"
+        relative = f"{args.prefix}/{stem}.tar"
+        if relative in recorded:
+            continue
+        if shutil.disk_usage(args.work).free < 12_000_000_000:
+            raise ValueError("insufficient disk space to stage a shard")
+        raw = args.work / f"{stem}.raw"
+        raw.mkdir(exist_ok=True)
+        if split == "dev" and index_in_split == 0 and args.use_first_raw:
+            for copy in args.use_first_raw.glob("*.jp2"):
+                target = raw / copy.name
+                if not target.exists():
+                    target.hardlink_to(copy)
+            shutil.rmtree(args.use_first_raw)
+        outcomes = source.acquire(batch, raw)
+        path = args.work / f"{stem}.tar"
+        summary = make_shard(batch, raw, path, outcomes)
+        if summary["counts"].get("pages", 0):
+            records.append({**hub.publish(path, relative), **summary})
+        aggregate.update(summary["counts"])
+        tmp_index = index.with_suffix(".tmp")
+        tmp_index.write_text(json.dumps({"counts": aggregate, "shards": records}, indent=2))
+        tmp_index.replace(index)
+        path.unlink()
+        shutil.rmtree(raw)
+        print(stem, summary["counts"], flush=True)
+        if source.stopped.is_set():
+            hub.publish(index, f"{args.prefix}/index.json")
+            print("Archive acquisition stopped after HTTP 403 or 429.", flush=True)
+            return
+    hub.publish(index, f"{args.prefix}/index.json")
+    print("Real pages published", dict(aggregate), flush=True)
+
+
+if __name__ == "__main__":
+    main()

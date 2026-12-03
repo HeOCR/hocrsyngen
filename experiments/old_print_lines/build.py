@@ -4,9 +4,7 @@ from __future__ import annotations
 
 import argparse
 from collections import defaultdict, Counter
-from concurrent.futures import ThreadPoolExecutor
 import hashlib
-import io
 import json
 from pathlib import Path
 import re
@@ -16,8 +14,6 @@ from urllib.parse import urlsplit
 
 import cv2
 import numpy as np
-from PIL import Image
-import requests
 
 from metadata import native_page, region, REVISION
 
@@ -142,28 +138,6 @@ def line_scale(lines):
     return float(np.median([line["bbox"][3] - line["bbox"][1] for line in lines]))
 
 
-def annotate(gray, lines):
-    height = line_scale(lines)
-    ink = foreground(gray, height)
-    known = np.zeros_like(gray)
-    for line in lines:
-        x0, y0, x1, y1 = line["bbox"]
-        if not (0 <= x0 < x1 <= gray.shape[1] and 0 <= y0 < y1 <= gray.shape[0]):
-            raise ValueError("source box falls outside the pinned page")
-        if not ink[y0:y1, x0:x1].any():
-            raise ValueError("source box contains no detectable ink")
-        known[y0:y1, x0:x1] = 1
-        line["polygon"] = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
-    # Mark a neighborhood around all unassigned ink. Preserve known interiors.
-    # An omitted line or note is therefore not treated as background by the loss.
-    unassigned = ink & (1 - known)
-    kernel = cv2.getStructuringElement(
-        cv2.MORPH_RECT, (max(3, round(2 * height)), max(3, round(height))))
-    invalid = cv2.dilate(unassigned, kernel) & (1 - known)
-    coverage = 1 - int(unassigned.sum()) / int(ink.sum())
-    return invalid * 255, coverage
-
-
 def select(approved, dev_pages):
     by_book = defaultdict(list)
     for page in approved:
@@ -181,73 +155,6 @@ def select(approved, dev_pages):
     return approved
 
 
-def fetch(approved, out, workers, limit_dev, limit_train):
-    cv2.setNumThreads(1)
-    out.mkdir()
-    pages = select(list(rows(approved)), dev_pages=300)
-    if limit_dev is not None or limit_train is not None:
-        for split, limit in (("dev", limit_dev), ("train", limit_train)):
-            bucket = [page for page in pages if page["split"] == split]
-            bucket.sort(key=lambda page: hashlib.sha256(page["id"].encode()).digest())
-            if limit is not None:
-                representatives = {}
-                for page in bucket:
-                    representatives.setdefault(tuple(page["parts"]), page["id"])
-                priority = list(dict.fromkeys([*representatives.values(), *(page["id"] for page in bucket)]))
-                keep = set(priority[:limit])
-            else:
-                keep = {page["id"] for page in bucket}
-            pages = [page for page in pages if page["split"] != split or page["id"] in keep]
-    for split in ("train", "dev"):
-        (out / split / "pages").mkdir(parents=True)
-        (out / split / "ignore").mkdir()
-    counts = Counter()
-    with ThreadPoolExecutor(max_workers=workers) as pool, \
-            (out / "pages.jsonl").open("x", encoding="utf-8") as manifest:
-        for page, problem in pool.map(lambda p: materialize(p, out), pages):
-            if problem:
-                counts[problem] += 1
-                continue
-            counts[page["split"]] += 1
-            write_row(manifest, page)
-    print(json.dumps(counts, sort_keys=True))
-
-
-def materialize(page, out):
-    path = page["scan_url"]
-    if not native_page({"scan_url": path, "scan_digest": page["scan_sha256"]}):
-        raise ValueError("expected hash-pinned native JP2")
-    try:
-        with requests.get(path, stream=True, timeout=(15, 45)) as response:
-            response.raise_for_status()
-            data = bytearray()
-            for chunk in response.iter_content(1024 * 128):
-                data.extend(chunk)
-                if len(data) > 20_000_000:
-                    return None, "oversize"
-        if hashlib.sha256(data).hexdigest() != page["scan_sha256"]:
-            return None, "scan_hash_mismatch"
-        gray = np.array(Image.open(io.BytesIO(data)).convert("L"))
-    except (requests.RequestException, OSError):
-        return None, "scan_unavailable"
-    try:
-        invalid, coverage = annotate(gray, page["lines"])
-    except ValueError:
-        return None, "annotation_invalid"
-    if coverage < 0.12 or len(page["lines"]) < 5:
-        return None, "insufficient_coverage"
-    split, page_id = page["split"], page["id"]
-    page["image"] = f"{split}/pages/{page_id}.jp2"
-    page["ignore_mask"] = f"{split}/ignore/{page_id}.png"
-    (out / page["image"]).write_bytes(data)
-    Image.fromarray(invalid).convert("1").save(out / page["ignore_mask"])
-    page["width"], page["height"] = gray.shape[1], gray.shape[0]
-    page["unassigned_ink_fraction"] = round(1 - coverage, 6)
-    page["source_revision"] = REVISION
-    page["polygon_kind"] = "source_box"
-    return page, None
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -258,20 +165,12 @@ def main():
     gate.add_argument("work", type=Path)
     gate.add_argument("script", type=Path)
     gate.add_argument("--timeout", type=int, default=590)
-    build = commands.add_parser("fetch")
-    build.add_argument("approved", type=Path)
-    build.add_argument("out", type=Path)
-    build.add_argument("--workers", type=int, default=6)
-    build.add_argument("--limit-dev", type=int)
-    build.add_argument("--limit-train", type=int)
     args = parser.parse_args()
     if args.command == "prepare":
         args.work.mkdir(parents=True, exist_ok=True)
         prepare(args.metadata, args.work)
-    elif args.command == "gate":
-        run_gate(args.work, args.script, args.timeout)
     else:
-        fetch(args.approved, args.out, args.workers, args.limit_dev, args.limit_train)
+        run_gate(args.work, args.script, args.timeout)
 
 
 if __name__ == "__main__":

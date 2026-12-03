@@ -16,23 +16,34 @@ This experiment turns a pinned subset of [HeOCR Hebrew print line pairs v2-p7.1]
 
 Every configuration has row IDs, line boxes and page ordinals. The `image_sha256` field hashes the line crop. Only P2 and P6 pin the individual original page bytes. The current acquisition adapter accepts only those pages marked `pd_il`. Other configurations need a verified mapping from the PDF or DjVu ordinal and raster grid to an independently fetchable leaf. Fetching a whole book can fetch leaves outside the approved set. Never substitute a whole-document download for a leaf request.
 
-## Build and check
+## Build and verify one shard at a time
 
-Use Python 3.12 with `huggingface_hub`, `pyarrow`, `requests`, `numpy`, `opencv-python-headless` and `Pillow` with JPEG 2000. Set `SCRIPT`, `WORK` and `GATE` to the experiment, a scratch directory and the approved `exclude_test_pages.py` checkout path. The exclusion program requires its pinned Mac runtime. Stage only its resulting candidate rows on a cloud job.
+Use Python 3.12 with `huggingface_hub`, `pyarrow`, `requests`, `numpy`, `opencv-python-headless` and `Pillow` with JPEG 2000. Set `SCRIPT`, `WORK` and `GATE` to the experiment, scratch and approved `exclude_test_pages.py` checkout paths. Load the authorized private Hub token through `HF_TOKEN`. To serialize Hub transfers from concurrent stages, set `HEOCR_HUB_LOCK` to one lockfile inside scratch.
 
 ```sh
 python "$SCRIPT/metadata.py" "$WORK/metadata"
 python "$SCRIPT/build.py" prepare "$WORK/metadata" "$WORK/gating"
 python "$SCRIPT/build.py" gate "$WORK/gating" "$GATE"
-python "$SCRIPT/build.py" fetch "$WORK/gating/approved.jsonl" "$WORK/pages"
+python "$SCRIPT/shards.py" "$WORK/gating/approved.jsonl" "$WORK/real" HeOCR/old-hebrew-print-line-pages
 ```
 
-The first command reads only annotation columns using exact HTTP byte ranges. The gate receives page addresses, source and leaf identities, known scan and crop hashes and source line IDs. A drop removes the entire page. Acquisition follows only after a successful gate and confirms the SHA-256 before decoding each native JP2. The resulting page manifest records the scan and gate pins. For a smoke run use `fetch --limit-train 4 --limit-dev 4`. Complete scan and measurement runs belong on the cloud runner.
+The range reader requests annotation columns and avoids image columns. The Mac gate runs before native pages are acquired. Physical books are split before fetching and the developed roster approaches 300 pages. Each candidate carries a scan SHA-256. The Archive client uses two connections at most with a pause between requests and stops on HTTP 403 or 429. For each shard, it checks the native JP2 hashes, assembles the labelled payload, uploads to the private repository, checks the bytes from the immutable Hub revision, then removes the local shard and raw pages.
 
-Whole scan volumes are assigned to development before acquisition. The deterministic selection approaches 300 candidates and prevents a physical volume from appearing in both splits. The local order is the upstream line index within each witness. The page order enumerates the Gemara stream, then Rashi or Rashbam, then Tosafot. It is a declared convention for independent reading streams. The four vertex polygons represent the supplied axis-aligned crop edges.
+Published page images are grayscale JPEGs with long edges capped at 2,048 pixels for train and 2,560 for development. The manifest preserves native dimensions, line rectangles and scan SHA-256 alongside the published image's dimensions, rescaled polygons and own SHA-256. The full-page score uses the published development image. Reading order groups independently numbered streams: Gemara, Rashi or Rashbam, then Tosafot.
 
-The builder thresholds the page locally and counts ink outside the annotation boxes. It dilates unassigned ink by a line-scale neighborhood and writes it to a separate ignore mask, where white means ignore. Annotated interiors remain valid. This identifies incomplete coverage without erasing the image. The fraction includes ornaments, marginalia and scan noise. Review overlays before using the masks as loss supervision. Reject empty or out-of-bounds line boxes and pages with less than five lines or less than 12% assigned ink.
+Each PNG area map uses three integer values: 0 (ignore), 1 (sure background) and 2 (known line). Sure background is restricted to empty edge bands and safely blank pixels inside complete annotated column sections. Unassigned ink and uncertain spaces stay ignored. Every gate-approved page with intact source bytes is retained even when only a small part of its text is annotated. A complete column section also becomes a separate sample if its crop excludes adjacent print and a conservative connected-ink check finds no missing line. Derived regions inherit the parent split.
 
-Run `measure.py PAGES DETECTOR_ONNX OUTPUT_JSON` with the pinned HeOCR package and released recognizer installed. It uses HeOCR's normal Tesseract PSM 3 line boxes and the PP-OCRv5 mobile detector plus its photo crop geometry. It reports internal development counts by commentary layout and region. A crop finds an annotated line when it contains at least half of the line box's ink. A found line is cut when the best crop contains less than 90%. A cross-column merge is one crop finding two side-by-side annotated lines. Unlabelled lines are outside the recall denominator and can hide additional cross-column merges. To count clipped marks, supply independent `--marks` annotations with `page_id`, `line_id` and native-coordinate points on verified marks. Unicode marks in an aligned transcription cannot establish the marks' pixel locations.
+## Seeded layouts and clipping diagnosis
 
-See [the detector pilot plan](PLAN.md) for training and integration.
+`layout_priors.py` uses only gated geometric aggregates from the historical press and pointed-print parts. These parts supply two-column gutter and short centered-line proportions without fetching their scans. Commentary widths come from Vilna train geometry. Footnote and side-note bands follow the inspected Vilna layout. Synthetic pages use the extracted pixels of train line crops, clean procedural paper, region order, exact polygons and deliberately rendered mark pixels. Five layouts cycle from root seed 20261203. Every tenth page of each layout is reserved for synthetic diagnostics and excluded from the training export.
+
+```sh
+python "$SCRIPT/publish_synthetic.py" bank HeOCR/old-hebrew-print-line-pages "$WORK/synth" --real-index "$WORK/real/real-index.json"
+python "$SCRIPT/publish_synthetic.py" publish HeOCR/old-hebrew-print-line-pages "$WORK/synth" --priors "$SCRIPT/layout-priors.json"
+```
+
+Inspect a sample covering all five layouts before publication. The bank provenance and seed list travel with the verified dataset shards. The controlled marks are only for development diagnostics and do not estimate real clipping.
+
+Run `measure_shards.py --real-index ... --repo ... --onnx ... --output ...` for the real development comparison, or use `--local` with synthetic shards for the controlled mark diagnostic. It calls HeOCR's normal Tesseract PSM 3 boxes and the unmodified PP-OCRv5 mobile detector with its real crop geometry. Up to two workers each run one Tesseract child. A found line has at least half its annotated ink inside a crop. A found line is cut below 90% containment in its best crop. A cross-column merge is one crop finding two side-by-side annotated lines. Missing annotations limit each of these real-page counts. Mark clipping is counted only on synthetic development pages with known mark pixels.
+
+`prepare_paddle.py` writes standard PaddleOCR detection labels with `###` ignore polygons and matching pixel class maps. The training wrapper masks unknown pixels in both DB loss maps. See the [detector training plan](PLAN.md).
