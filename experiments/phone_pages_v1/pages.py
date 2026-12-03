@@ -1,9 +1,19 @@
 """Flat page layouts with exact labels (synth-gen). Every printed line is an item with its logical text, box, reading order, column and table cell; nothing is derived from OCR."""
 import math, random
+from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 from bidi.algorithm import get_display
 import fonts as F, textgen as T
 FONTS = F.load(); _FC = {}
+import os, re
+_reserved = re.compile(r"Drugulin|Simple[ _-]?CLM|Aharoni[ _-]?CLM|Ellinia|Keter|Shofar|Yehuda[ _-]?CLM", re.I)      # held-out test families: blocked here whatever FONT_BAN_REGEX says
+FONTS = [f for f in FONTS if not _reserved.search(f["name"] + " " + Path(f["file"]).name)]
+if os.environ.get("SHARP"):          # thinner strokes: regular weights five times as often as bold ones; FONT_EXTRA fonts take about a tenth of the picks
+    FONTS = [f for f in FONTS if not re.search(r"Fade|80s|Wet|Glitch|Dirt|Spray|Burned|Marker|Doodle|Puddles", f["name"])]     # display fonts nobody prints documents in
+    _heavy = re.compile(r"Bold|Black|Heavy|ExtraBold|SemiBold", re.I)
+    FONTS = [f for f in FONTS for _ in range(1 if _heavy.search(f["name"]) else 5)]
+    if os.environ.get("FONT_EXTRA"):
+        _x = F.load_paths(os.environ["FONT_EXTRA"].split(",")); FONTS += _x * max(1, len(FONTS) // (9 * len(_x)))
 SUBS = {"₪": 'ש"ח', "״": '"', "׳": "'", "‘": "'", "’": "'", "–": "-"}
 def font_obj(rec, size):
     k = (rec["file"], int(size))

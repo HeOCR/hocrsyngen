@@ -195,6 +195,10 @@ if os.environ.get('FIGS'):                        # batch 3c: lone figures, ×¡/×
     LAYOUTS['checkform'] = (L_checkform, _w[0]); LAYOUTS['figures'] = (L_figures, _w[1]); SMALL_W['checkform'] = _w[2]; SMALL_W['figures'] = _w[3]
 if os.environ.get('PUBLIC_MIX'):                  # public variant: harder, more varied mix (spreads, 3-4 columns, many-number ruled tables, small print)
     LAYOUTS['columns'] = (L_columns, 4.5); LAYOUTS['fulltable'] = (L_fulltable, 6.5); LAYOUTS['stats'] = (L_stats, 4.5); SMALL_W['spread'] = 2; SMALL_W['columns'] = 4
+if os.environ.get('SHARP'):                       # mostly full-width running text with many figures and Latin words; fewer narrow grids
+    for _n, _w in (("prose", 8), ("letter", 5), ("columns", 3), ("notice", 2), ("formlines", 2), ("invoice", 1.5), ("form", 1.5), ("stats", 1.5), ("fulltable", 1), ("sparse", .3), ("receipt", .5)):
+        LAYOUTS[_n] = (LAYOUTS[_n][0], _w)
+    LAYOUTS.pop('spread', None); NC_CHOICES[:] = [2]
 def build(seed, layout=None):
     r = random.Random(seed); names = list(LAYOUTS); small = 0
     if P_SMALL and r.random() < P_SMALL: small = r.choice([1.35, 1.5, 1.7, 1.9])

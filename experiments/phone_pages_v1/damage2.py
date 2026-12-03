@@ -110,7 +110,46 @@ def pick_bends(r, level):
     if BAD3 and level != "mild":                                      # crumpled paper: several high-frequency ripples
         for _ in range(r.randint(2, 5) if not (SOFT and not _ST["hard"]) else r.randint(0, 3) if _ST["dom"] != "crumple" else r.randint(2, 4)): out.append({"t": "crumple", "a": r.uniform(.002, .007) * (0.5 if SOFT and not _ST["hard"] else 1), "f": r.uniform(2.5, 7), "ph": r.uniform(0, 6.28), "b": r.uniform(.001, .005), "g": r.uniform(2, 6), "ph2": r.uniform(0, 6.28), "s": r.uniform(.04, .12) * (0.5 if SOFT and not _ST["hard"] else 1)})
     return out
+def damage_sharp(r, flat, W, H, lh, level):
+    """SHARP mode (after modern's real-vs-synthetic line measures): a full-resolution phone frame with the page filling it, large letters, almost no blur, light sensor noise;
+    about 15% of pages dim and unevenly lit at the strength of real dim photos (paper 115-150)."""
+    P = {"level": level, "version": 2, "sharp": True, "size_class": "big"}
+    L = r.uniform(3200, 4032); a = r.choices([.75, .5625], [.85, .15])[0]; portrait = H >= W
+    Wo, Ho = (int(L * a), int(L)) if portrait else (int(L), int(L * a))
+    frac = r.uniform(.92, 1.0); sc = min(Wo * frac / W, Ho * frac / H); P.update(page_fraction=frac, frame=[Wo, Ho], page_scale=sc, line_px=lh * sc)
+    cx, cy = Wo / 2, Ho / 2; hw, hh = W * sc / 2, H * sc / 2
+    tilt = 0.0 if level == "none" else math.radians(r.uniform(-2, 2) if level == "mild" else r.uniform(-5, 5)); jit = 0 if level == "none" else (.015 if level == "mild" else .04)
+    P["tilt_deg"] = math.degrees(tilt); P["persp"] = jit; corners = []
+    for sx, sy in [(-1, -1), (1, -1), (1, 1), (-1, 1)]:
+        x, y = sx * hw, sy * hh
+        corners.append((cx + x * math.cos(tilt) - y * math.sin(tilt) + r.uniform(-jit, jit) * hw, cy + x * math.sin(tilt) + y * math.cos(tilt) + r.uniform(-jit, jit) * hh))
+    Hm = homography([(0, 0), (W, 0), (W, H), (0, H)], corners)
+    bends = [] if level == "none" else pick_bends(r, "mild"); P["bends"] = [b["t"] for b in bends if b["t"] in ("bend", "book", "fold", "corner")]
+    w = Warp2(W, H, Hm, bends); f = max(1, math.ceil(sc)); P["flat_upscale"] = f
+    fl = cv2.resize(flat, None, fx=f, fy=f, interpolation=cv2.INTER_LANCZOS4).astype(np.float32) if f > 1 else flat.astype(np.float32)
+    u, v = np.meshgrid(np.arange(Wo, dtype=np.float32), np.arange(Ho, dtype=np.float32)); fx, fy = w.inv(u, v); mx, my = (fx * f).astype(np.float32), (fy * f).astype(np.float32); del fx, fy, u, v
+    page = cv2.remap(fl, mx, my, cv2.INTER_AREA if sc < f * .7 else cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=-1)
+    inside = (mx >= 0) & (mx < fl.shape[1]) & (my >= 0) & (my < fl.shape[0]); mask = cv2.GaussianBlur(inside.astype(np.float32), (0, 0), .8)[..., None]; del mx, my, fl
+    tint = np.array([r.uniform(.965, 1.0), r.uniform(.975, 1.0), r.uniform(.96, 1.0)], np.float32)
+    bg, bk = background(r, Wo, Ho); P["background"] = bk
+    if bk == "bank": P["bank_patch"] = background.last
+    img = np.clip(page, 0, 255)[..., None] * tint[None, None, :] * mask + bg * (1 - mask)
+    dim = r.random() < .15; P["dim"] = dim
+    yy, xx = np.mgrid[0:Ho, 0:Wo].astype(np.float32); st = r.uniform(.18, .40) if dim else r.uniform(.03, .18); ang = r.uniform(0, 2 * math.pi)
+    img *= (1 - st * (((xx / Wo - .5) * math.cos(ang) + (yy / Ho - .5) * math.sin(ang)) + .5))[..., None]; P["light"] = st; del yy, xx
+    pm = mask[..., 0] > .98; T = r.uniform(120, 160) if dim else r.uniform(180, 230); P["paper_target"] = T
+    if pm.sum() > 100:
+        lum = img.mean(-1)[pm]; img *= float(np.clip(T / max(float(np.percentile(lum, 90)), 1), .3, 4))
+        lum = np.clip(img, 0, 255).mean(-1)[pm]; p90, p2 = float(np.percentile(lum, 90)), float(np.percentile(lum, 2)); span = p90 - p2
+        want = r.uniform(90, 125) if dim else r.uniform(120, 165)           # ink-to-paper contrast as measured on real photos
+        k = float(np.clip(want / max(span, 5), .4, 2.0)); img = p90 - (p90 - img) * k; P["contrast_stretch"] = k
+    sg = r.uniform(0, .7) if level != "strong" else r.uniform(.5, 1.4)     # slight softness in frame pixels
+    if sg > .25: img = cv2.GaussianBlur(img, (0, 0), sg); P["soft_sigma_px"] = round(sg, 2)
+    ns = r.uniform(.8, 3.0) * (1.8 if dim else 1.0); P["noise"] = ns
+    img = img + np.random.RandomState(r.randrange(2 ** 31)).randn(*img.shape).astype(np.float32) * ns
+    return np.clip(img, 0, 255).astype(np.uint8), w, P
 def damage2(r, flat, W, H, lh, level, small=0):
+    if os.environ.get("SHARP"): return damage_sharp(r, flat, W, H, lh, level)
     P = {"level": level, "version": 2}
     if SOFT:
         _ST["hard"] = r.random() < .10; _ST["dom"] = r.choice(["blur", "dark", "crumple", "fold", "angle", "shadow"]); P["soft_hard"] = _ST["hard"]; P["soft_dominant"] = None if _ST["hard"] else _ST["dom"]

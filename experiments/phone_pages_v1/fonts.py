@@ -38,6 +38,14 @@ def load_only(names):
             if ord(ch) in cm and f.getmask(ch).getbbox(): ink.add(ch)
         out.append({"file": str(p), "ink": "".join(sorted(ink)), "name": p.stem})
     return out
+def load_paths(paths):
+    """extra open fonts outside FONT_DIR (FONT_EXTRA, comma-separated paths): coverage by cmap and drawn ink"""
+    from fontTools.ttLib import TTFont
+    out = []
+    for p in map(Path, paths):
+        f = ImageFont.truetype(str(p), 48); cm = TTFont(str(p), lazy=True, fontNumber=0).getBestCmap()
+        out.append({"file": str(p), "ink": "".join(sorted(ch for ch in NEED + EXTRA if ord(ch) in cm and f.getmask(ch).getbbox())), "name": p.stem})
+    return out
 def load():
     import os
     if os.environ.get("FONT_ONLY"): return load_only(os.environ["FONT_ONLY"].split(","))

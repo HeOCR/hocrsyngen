@@ -36,11 +36,14 @@ def make(args):
         if os.environ.get('HELD_ROT_FROM'): k = (1 if seed % 2 else 2) if seed >= int(os.environ['HELD_ROT_FROM']) else 0
         elif level == "strong" and r.random() < float(os.environ.get('ROT_STRONG', .30)): k = r.choice([1, 2, 3])
         elif level == "mild" and r.random() < float(os.environ.get('ROT_MILD', .06)): k = r.choice([1, 3])
+        if os.environ.get("SHARP") and k == 2: k = 0
         if k: img = D.rotate_cw(img, k)
         Ho, Wo = img.shape[:2]
         tag = {0: None, 1: 8, 2: 3, 3: 6}[k] if (k and r.random() < .6) else None
-        if r.random() < .2 and level != "none": img = cv2.bilateralFilter(img, 5, 25, 3); P["heic_like"] = True
-        q = r.choice([r.randint(35, 70), r.randint(60, 92), r.randint(75, 95)]); dpi = r.choice([72, 72, 72, None, None, 300, 96]); P["jpeg_q"] = q
+        if r.random() < .2 and level != "none" and not os.environ.get("SHARP"): img = cv2.bilateralFilter(img, 5, 25, 3); P["heic_like"] = True
+        q = r.choice([r.randint(35, 70), r.randint(60, 92), r.randint(75, 95)]); dpi = r.choice([72, 72, 72, None, None, 300, 96])
+        if os.environ.get("SHARP"): q = r.randint(80, 95)
+        P["jpeg_q"] = q
         jb = D.encode_jpeg(img, q, dpi, tag)
         if os.environ.get("CHAT_P") and r.random() < float(os.environ["CHAT_P"]):      # chat-app recompression: decode, encode again at a lower quality (4:2:0)
             q2 = r.randint(25, 50); jb = D.encode_jpeg(cv2.imdecode(np.frombuffer(jb, np.uint8), cv2.IMREAD_COLOR | cv2.IMREAD_IGNORE_ORIENTATION), q2, dpi, tag); P["chat_recompress_q"] = q2
