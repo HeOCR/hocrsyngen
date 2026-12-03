@@ -138,10 +138,15 @@ def across_books(pages):
         queues = [book for book in queues if book]
 
 
-def batches(approved, size, consecutive=False):
+def batches(approved, size, consecutive=False, training_order=None):
     dev = [p for p in approved if p["split"] == "dev"]
     train = list(across_books(p for p in approved if p["split"] == "train"))
-    if consecutive:
+    if training_order:
+        by_id = {p["id"]: p for p in train[size:]}
+        if len(training_order) != len(by_id) or set(training_order) != set(by_id):
+            raise ValueError("the ordered train list must cover every remaining candidate exactly once")
+        train[size:] = [by_id[ident] for ident in training_order]
+    elif consecutive:
         train[size:] = sorted(train[size:], key=lambda p: (p["book"], p["leaf"], p["id"]))
     groups = {"dev": dev, "train": train}
     # Stage one shard from every training book before finishing development acquisition.
@@ -220,6 +225,7 @@ def main():
     parser.add_argument("--delay", type=float, default=0.25)
     parser.add_argument("--use-first-raw", type=Path)
     parser.add_argument("--zip-ranges", action="store_true")
+    parser.add_argument("--training-order", type=Path)
     parser.add_argument("--prefix", default="v1/real")
     args = parser.parse_args()
     if not 1 <= args.batch_size <= 250:
@@ -246,7 +252,8 @@ def main():
     else:
         records = []
     recorded = {record["path"] for record in records}
-    for split, index_in_split, batch in batches(approved, args.batch_size, args.zip_ranges):
+    training_order = json.loads(args.training_order.read_text()) if args.training_order else None
+    for split, index_in_split, batch in batches(approved, args.batch_size, args.zip_ranges, training_order):
         stem = f"{split}-{index_in_split:04d}"
         relative = f"{args.prefix}/{stem}.tar"
         if relative in recorded:

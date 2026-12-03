@@ -209,10 +209,15 @@ def acquire_group(source, pages, output):
             remote = RemoteZip(source, f"https://archive.org{archive}")
             directory = remote.directory()
             for run in approved_runs(directory, by_name):
-                if len(run) < 4:
+                if len(run) < 2:
                     continue
                 start = run[0].offset
-                buffer = remote.read(start, run[-1].end)
+                try:
+                    buffer = remote.read(start, run[-1].end)
+                except RangeUnavailable:
+                    if source.stopped.is_set():
+                        raise
+                    continue
                 for member in run:
                     item = by_name[member.name]
                     data = unpack_member(member, buffer[member.offset - start:member.end - start])
