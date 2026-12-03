@@ -191,7 +191,8 @@ LAYOUTS = {**({"spread": (L_spread, 3.5)} if os.environ.get("PUBLIC_MIX") else {
 P_SMALL = 0.0                                      # share of pages printed small (7-10 pt on the sheet): the canvas is made larger with the same font sizes
 SMALL_W = {"fulltable": 3, "stats": 3, "form": 3, "columns": 3, "formlines": 2, "notice": 2, "prose": 2, "letter": 1, "invoice": 2}
 if os.environ.get('FIGS'):                        # batch 3c: lone figures, ס/ם in small print, forms with empty and ticked boxes
-    LAYOUTS['checkform'] = (L_checkform, 6); LAYOUTS['figures'] = (L_figures, 5); SMALL_W['checkform'] = 5; SMALL_W['figures'] = 4
+    _w = (9, 8, 7, 6) if os.environ.get('SOFT') else (6, 5, 5, 4)      # batch 3d: more box forms and lone-figure pages (modern: >= ~700 of 3,000)
+    LAYOUTS['checkform'] = (L_checkform, _w[0]); LAYOUTS['figures'] = (L_figures, _w[1]); SMALL_W['checkform'] = _w[2]; SMALL_W['figures'] = _w[3]
 if os.environ.get('PUBLIC_MIX'):                  # public variant: harder, more varied mix (spreads, 3-4 columns, many-number ruled tables, small print)
     LAYOUTS['columns'] = (L_columns, 4.5); LAYOUTS['fulltable'] = (L_fulltable, 6.5); LAYOUTS['stats'] = (L_stats, 4.5); SMALL_W['spread'] = 2; SMALL_W['columns'] = 4
 def build(seed, layout=None):
