@@ -24,12 +24,14 @@ Use Python 3.12 with `huggingface_hub`, `pyarrow`, `requests`, `numpy`, `opencv-
 python "$SCRIPT/metadata.py" "$WORK/metadata"
 python "$SCRIPT/build.py" prepare "$WORK/metadata" "$WORK/gating"
 python "$SCRIPT/build.py" gate "$WORK/gating" "$GATE"
-python "$SCRIPT/shards.py" "$WORK/gating/approved.jsonl" "$WORK/real" HeOCR/old-hebrew-print-line-pages
+python "$SCRIPT/shards.py" "$WORK/gating/approved.jsonl" "$WORK/real" HeOCR/old-hebrew-print-line-pages --zip-ranges
 ```
 
 The range reader requests annotation columns and avoids image columns. The Mac gate runs before native pages are acquired. Physical books are split before fetching and the developed roster approaches 300 pages. Each candidate carries a scan SHA-256. The Archive client uses two connections at most with a pause between requests and stops on HTTP 403 or 429. For each shard, it checks the native JP2 hashes, assembles the labelled payload, uploads to the private repository, checks the bytes from the immutable Hub revision, then removes the local shard and raw pages.
 
-Published page images are grayscale JPEGs with long edges capped at 2,048 pixels for train and 2,560 for development. The manifest preserves native dimensions, line rectangles and scan SHA-256 alongside the published image's dimensions, rescaled polygons and own SHA-256. The full-page score uses the published development image. Reading order groups independently numbered streams: Gemara, Rashi or Rashbam, then Tosafot.
+The optional ZIP transport reads its directory and then exact byte spans that contain consecutive approved members only. A strong ETag and exact HTTP range response are required throughout. Unsupported range requests are closed before reading the body and the client falls back to the approved individual leaf addresses.
+
+Published page images are grayscale JPEGs. Training leaves are prepared at 1,536 pixels on the long edge, with a 2,048-pixel initial shard for the line bank. Development leaves retain up to 2,560 pixels. The manifest preserves native dimensions, line rectangles and scan SHA-256 alongside the published image's dimensions, rescaled polygons and own SHA-256. The full-page score uses the published development image. Reading order groups independently numbered streams: Gemara, Rashi or Rashbam, then Tosafot.
 
 Each PNG area map uses three integer values: 0 (ignore), 1 (sure background) and 2 (known line). Sure background is restricted to empty edge bands and safely blank pixels inside complete annotated column sections. Unassigned ink and uncertain spaces stay ignored. Every gate-approved page with intact source bytes is retained even when only a small part of its text is annotated. A complete column section also becomes a separate sample if its crop excludes adjacent print and a conservative connected-ink check finds no missing line. Derived regions inherit the parent split.
 

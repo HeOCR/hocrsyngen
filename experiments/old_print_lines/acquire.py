@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 from pathlib import Path
@@ -22,6 +23,7 @@ class ArchiveSource:
             raise ValueError("a positive pause is required")
         self.delay = delay
         self.stopped = threading.Event()
+        self.refusal = None
         self.guard = threading.Lock()
         self.next_request = 0.0
         self.sessions = threading.local()
@@ -90,8 +92,9 @@ class ArchiveSource:
                     return "source_stopped"
                 with self.session().get(address, stream=True, allow_redirects=False, timeout=(12, 30)) as response:
                     if response.status_code in (403, 429):
+                        self.refusal = f"source_http_{response.status_code}"
                         self.stopped.set()
-                        return f"source_http_{response.status_code}"
+                        return self.refusal
                     if response.is_redirect:
                         redirected = urljoin(address, response.headers["Location"])
                         if address == original:
@@ -119,10 +122,30 @@ class ArchiveSource:
         finally:
             temporary.unlink(missing_ok=True)
 
-    def acquire(self, approved, output, workers=2):
+    def acquire(self, approved, output, workers=2, zip_ranges=False):
         if not 1 <= workers <= 2:
             raise ValueError("the Archive source allows at most two connections")
         output = Path(output)
         output.mkdir(exist_ok=True)
         with ThreadPoolExecutor(max_workers=workers) as pool:
+            if zip_ranges:
+                from archive_ranges import acquire_group
+
+                groups = defaultdict(list)
+                for index, page in enumerate(approved):
+                    archive, _ = self.member(page["scan_url"])
+                    groups[archive].append((index, page))
+                group_lists = list(groups.values())
+                if len(group_lists) == 1 and len(approved) >= 16:
+                    midpoint = len(approved) // 2
+                    group_lists = [group_lists[0][:midpoint], group_lists[0][midpoint:]]
+                unordered = pool.map(
+                    lambda group: acquire_group(self, [page for _, page in group], output),
+                    group_lists,
+                )
+                result = [None] * len(approved)
+                for group, outcomes in zip(group_lists, unordered, strict=True):
+                    for (index, _), outcome in zip(group, outcomes, strict=True):
+                        result[index] = outcome
+                return result
             return list(pool.map(lambda page: self.fetch(page, output), approved))

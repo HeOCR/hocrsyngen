@@ -52,11 +52,13 @@ def page_raster(raw, page):
     data = (raw / f'{page["id"]}.jp2').read_bytes()
     if hashlib.sha256(data).hexdigest() != page["scan_sha256"]:
         raise ValueError("source image hash changed")
+    long_edge = 2560 if page["split"] == "dev" else 1536
     with Image.open(io.BytesIO(data)) as image:
+        source_width, source_height = image.size
+        if page["split"] == "train" and max(image.size) >= 2 * long_edge:
+            image.reduce = 1
         original = np.asarray(image.convert("L"))
-    source_height, source_width = original.shape
-    long_edge = 2560 if page["split"] == "dev" else 2048
-    scale = min(1, long_edge / max(original.shape))
+    scale = min(1, long_edge / max(source_width, source_height))
     height, width = max(1, round(source_height * scale)), max(1, round(source_width * scale))
     gray = cv2.resize(original, (width, height), interpolation=cv2.INTER_AREA)
     lines = []
@@ -77,7 +79,7 @@ def record_page(page, raw):
     areas, columns, unknown = classify(page, gray)
     page = {**page, "source_revision": REVISION, "kind": "real_page", "unassigned_ink_fraction": unknown,
             "image": f'pages/{page["id"]}.jpg', "area_mask": f'areas/{page["id"]}.png'}
-    quality = 94 if page["split"] == "dev" else 88
+    quality = 94 if page["split"] == "dev" else 84
     data = encode(gray, "JPEG", quality=quality)
     page["image_sha256"] = hashlib.sha256(data).hexdigest()
     result = [(page, data, encode(areas, "CLASS"))]
@@ -95,7 +97,7 @@ def record_page(page, raw):
 def make_shard(approved, raw, path, outcomes):
     counts = Counter(outcomes)
     usable = [page for page, status in zip(approved, outcomes, strict=True)
-              if status in ("cached", "downloaded")]
+              if status in ("cached", "downloaded", "range_downloaded")]
     with tarfile.open(path, "w") as archive, ThreadPoolExecutor(max_workers=2) as pool:
         manifest = []
         for records in pool.map(lambda page: record_page(page, raw), usable):
@@ -132,9 +134,11 @@ def across_books(pages):
         queues = [book for book in queues if book]
 
 
-def batches(approved, size):
+def batches(approved, size, consecutive=False):
     dev = [p for p in approved if p["split"] == "dev"]
     train = list(across_books(p for p in approved if p["split"] == "train"))
+    if consecutive:
+        train[size:] = sorted(train[size:], key=lambda p: (p["book"], p["leaf"], p["id"]))
     groups = {"dev": dev, "train": train}
     # Stage one shard from every training book before finishing development acquisition.
     for split, index in [("dev", 0), ("train", 0)] + [
@@ -145,6 +149,12 @@ def batches(approved, size):
         batch = groups[split][start:start + size]
         if batch:
             yield split, index, batch
+
+
+def write_index(path, counts, records, state):
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps({"counts": counts, "shards": records, "state": state}, indent=2))
+    temporary.replace(path)
 
 
 class PrivateHub:
@@ -205,6 +215,7 @@ def main():
     parser.add_argument("--batch-size", type=int, default=96)
     parser.add_argument("--delay", type=float, default=0.25)
     parser.add_argument("--use-first-raw", type=Path)
+    parser.add_argument("--zip-ranges", action="store_true")
     parser.add_argument("--prefix", default="v1/real")
     args = parser.parse_args()
     if not 1 <= args.batch_size <= 250:
@@ -231,10 +242,13 @@ def main():
     else:
         records = []
     recorded = {record["path"] for record in records}
-    for split, index_in_split, batch in batches(approved, args.batch_size):
+    for split, index_in_split, batch in batches(approved, args.batch_size, args.zip_ranges):
         stem = f"{split}-{index_in_split:04d}"
         relative = f"{args.prefix}/{stem}.tar"
         if relative in recorded:
+            original = next(record for record in records if record["path"] == relative)
+            if not set(original["page_ids"]) <= {page["id"] for page in batch}:
+                raise ValueError("resume roster differs from an already published shard")
             continue
         if shutil.disk_usage(args.work).free < 12_000_000_000:
             raise ValueError("insufficient disk space to stage a shard")
@@ -246,15 +260,13 @@ def main():
                 if not target.exists():
                     target.hardlink_to(copy)
             shutil.rmtree(args.use_first_raw)
-        outcomes = source.acquire(batch, raw)
+        outcomes = source.acquire(batch, raw, zip_ranges=args.zip_ranges)
         path = args.work / f"{stem}.tar"
         summary = make_shard(batch, raw, path, outcomes)
         if summary["counts"].get("pages", 0):
             records.append({**hub.publish(path, relative), **summary})
         aggregate.update(summary["counts"])
-        tmp_index = index.with_suffix(".tmp")
-        tmp_index.write_text(json.dumps({"counts": aggregate, "shards": records}, indent=2))
-        tmp_index.replace(index)
+        write_index(index, aggregate, records, "source_refused" if source.stopped.is_set() else "building")
         path.unlink()
         shutil.rmtree(raw)
         print(stem, summary["counts"], flush=True)
@@ -262,6 +274,7 @@ def main():
             hub.publish(index, f"{args.prefix}/index.json")
             print("Archive acquisition stopped after HTTP 403 or 429.", flush=True)
             return
+    write_index(index, aggregate, records, "complete")
     hub.publish(index, f"{args.prefix}/index.json")
     print("Real pages published", dict(aggregate), flush=True)
 
