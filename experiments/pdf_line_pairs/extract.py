@@ -42,6 +42,8 @@ class Line:
     text: str | None = None
     reason: str | None = None
     ink: list[Char] = field(default_factory=list)
+    brackets_turned: int = 0                    # brackets whose layer code was the other one than the ink
+    brackets_from_ink: bool = False             # every bracket of the line was set from the ink
     signs_turned: int = 0                       # comparison signs whose layer code was the other one than the ink on the page
 
     @property
@@ -241,6 +243,57 @@ class _Ink:
         return None
 
 
+BRACKET_PAIRS = {"(": ")", ")": "(", "[": "]", "]": "[", "{": "}", "}": "{"}
+BRACKET_SHIFT = .08     # the ends of a bracket lie this share of its width off its middle, or the shape is called unclear
+
+
+def _bracket_side(ink: "_Ink", char: Char) -> str | None:
+    """"right" if the drawn bracket opens to the right (a "(" "[" "{" shape), "left" for ")" "]" "}", None if the ink doesn't say:
+    the strokes at the top and bottom of an opening bracket lie to the right of its middle."""
+    grid = ink._grid()
+    left, bottom, right, top = char.box
+    (xa, ya), (xb, yb) = ink._device(left, top), ink._device(right, bottom)
+    x0, x1, y0, y1 = min(xa, xb) - 1, max(xa, xb) + 2, min(ya, yb) - 1, max(ya, yb) + 2
+    if x0 < 0 or y0 < 0 or x1 > grid.shape[1] or y1 > grid.shape[0] or x1 - x0 < 4 or y1 - y0 < 8:
+        return None
+    box = grid[y0:y1, x0:x1]
+    rows, cols = box.any(axis=1), box.any(axis=0)
+    if not rows.any():
+        return None
+    box = box[rows.argmax():len(rows) - rows[::-1].argmax(), cols.argmax():len(cols) - cols[::-1].argmax()]
+    h, w = box.shape
+    if h < 8 or w < 3:
+        return None
+
+    def centre(band):
+        xs = band.sum(axis=0)
+        return None if not xs.sum() else float((xs * range(len(xs))).sum() / xs.sum())
+
+    top_c, mid_c, low_c = centre(box[: max(1, h // 5)]), centre(box[2 * h // 5: 3 * h // 5 + 1]), centre(box[-max(1, h // 5):])
+    if None in (top_c, mid_c, low_c):
+        return None
+    shift = ((top_c + low_c) / 2 - mid_c) / w
+    return "right" if shift > BRACKET_SHIFT else "left" if shift < -BRACKET_SHIFT else None
+
+
+def drawn_brackets(chars: list[Char], ink: _Ink) -> tuple[list[Char], bool, int]:
+    """The line's characters with each ( ) [ ] { } set to the one the page draws: (chars, every bracket read, count turned)."""
+    out, turned, read = [], 0, True
+    for c in chars:
+        if c.text not in BRACKET_PAIRS:
+            out.append(c)
+            continue
+        side = _bracket_side(ink, c)
+        if side is None:
+            read = False
+            out.append(c)
+            continue
+        drawn = c.text if (side == "right") == (c.text in "([{") else BRACKET_PAIRS[c.text]
+        turned += drawn != c.text
+        out.append(replace(c, text=drawn))
+    return out, read, turned
+
+
 def drawn_signs(chars: list[Char], ink: _Ink) -> tuple[list[Char], str | None, int]:
     """The line's characters with each comparison sign set to the one the page draws: (chars, reason, count turned).
     A line with Hebrew letters whose sign can't be read from the ink is refused."""
@@ -279,12 +332,18 @@ def _judge(line: Line, shape: _Ink | None = None):
         chars, reason, line.signs_turned = drawn_signs(chars, shape)
         if reason:
             return reason
+    if shape is not None and any(c.text in BRACKET_PAIRS for c in chars):
+        fixed, read, line.brackets_turned = drawn_brackets(chars, shape)
+        if read:
+            chars, line.brackets_from_ink = fixed, True
+        else:
+            line.brackets_turned = 0
     visual = clean_chars(_visual(chars))
     if _LEADER.search(visual.replace(" ", "")):
         return "leader_run"
     by_reader = sorted((c for c in chars), key=lambda c: c.index)
     stream = clean_chars(collapse("".join(c.text for c in by_reader)))
-    logical, reason = to_logical(visual, stream)
+    logical, reason = to_logical(visual, stream, brackets_fixed=line.brackets_from_ink)
     if reason:
         return reason
     logical = unicodedata.normalize("NFC", logical)

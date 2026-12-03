@@ -63,7 +63,7 @@ def _preimages(visual: str, stream: str | None) -> set[str]:
     return {c for c in candidates if display(c) == visual}
 
 
-def to_logical(visual: str, stream: str | None = None) -> tuple[str | None, str | None]:
+def to_logical(visual: str, stream: str | None = None, brackets_fixed: bool = False) -> tuple[str | None, str | None]:
     """(logical text, None), or (None, reason).
 
     `visual` is the line left to right as drawn; `stream` is the same line as the PDF reader orders it, if its letters
@@ -76,16 +76,16 @@ def to_logical(visual: str, stream: str | None = None) -> tuple[str | None, str 
             visual.translate(_BRACKETS).replace(" ", "")):
         stream = None
     readings = [visual]
-    if any(c in "()[]{}" for c in visual):
+    if any(c in "()[]{}" for c in visual) and not brackets_fixed:
         readings.append(visual.translate(_ONLY_BRACKETS))
     found = set()
     for reading in readings:
         images = _preimages(reading, stream)
-        if any(c in "()[]{}" for c in visual):
+        if any(c in "()[]{}" for c in visual) and not brackets_fixed:
             images = {c for c in images if balanced(c)}
         found |= images
     if not found:
-        return None, "brackets_unsettled" if any(c in "()[]{}" for c in visual) else "order_unverified"
+        return None, "brackets_unsettled" if any(c in "()[]{}" for c in visual) and not brackets_fixed else "order_unverified"
     if len(found) > 1:
         return None, "order_ambiguous"
     logical = found.pop()
