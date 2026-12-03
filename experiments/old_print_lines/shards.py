@@ -13,7 +13,9 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import shutil
+import subprocess
 import tarfile
 import time
 
@@ -191,11 +193,15 @@ def write_index(path, counts, records, state):
 
 
 class PrivateHub:
-    def __init__(self, repo, token):
+    def __init__(self, repo, token, lfs_clone=None):
         self.api = HfApi(token=token)
         self.session = requests.Session()
         self.session.headers["Authorization"] = f"Bearer {token}"
         self.repo = repo
+        self.lfs_clone = lfs_clone.resolve() if lfs_clone else None
+        if self.lfs_clone and self._git("remote", "get-url", "origin").strip() != (
+                f"https://huggingface.co/datasets/{repo}.git"):
+            raise ValueError("the Git LFS checkout must point to the same private dataset")
         with self.transfer():
             if not self.api.dataset_info(repo).private:
                 raise ValueError("dataset must be private")
@@ -226,14 +232,55 @@ class PrivateHub:
         with self.transfer():
             return self._download(relative, revision, destination)
 
+    def _git(self, *args, check=True):
+        process = subprocess.run(["git", "-C", str(self.lfs_clone), *args],
+                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                 text=True, check=check)
+        return process.stdout
+
+    def _commit_lfs(self, path, relative, digest):
+        target = self.lfs_clone / relative
+        if target.resolve() != target or not target.is_relative_to(self.lfs_clone):
+            raise ValueError("unsafe Git LFS staging path")
+        pointer = self._git("show", f"HEAD:{relative}", check=False)
+        if not re.search(rf"^oid sha256:{digest}$", pointer, flags=re.M):
+            if self._git("status", "--porcelain"):
+                raise ValueError("the Git LFS checkout contains unrelated changes")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(path, target)
+            self._git("add", "--", relative)
+            pointer = self._git("show", f":{relative}")
+            if not re.search(rf"^oid sha256:{digest}$", pointer, flags=re.M):
+                raise ValueError("the staged Git LFS pointer has a different content hash")
+            self._git("commit", "-m", f"Add {relative}", "-m", "Co-Authored-By: OpenAI Codex <codex@openai.com>")
+        self._git("push", "origin", "HEAD:main")
+        return self._git("rev-parse", "HEAD").strip()
+
+    def _retire_lfs(self, relative, digest):
+        target = self.lfs_clone / relative
+        target.unlink(missing_ok=True)
+        self._git("checkout", "--", relative)
+        if target.stat().st_size > 1024 or self._git("status", "--porcelain"):
+            raise ValueError("the Git LFS checkout did not retain a clean pointer")
+        object_path = self.lfs_clone / ".git/lfs/objects" / digest[:2] / digest[2:4] / digest
+        object_path.unlink(missing_ok=True)
+
+    def _commit_file(self, path, relative, digest):
+        if self.lfs_clone and relative.endswith(".tar"):
+            return self._commit_lfs(path, relative, digest)
+        result = self.api.upload_file(path_or_fileobj=path, path_in_repo=relative, repo_id=self.repo,
+                                      repo_type="dataset", commit_message=f"Add {relative}")
+        return result.oid
+
     def publish(self, path, relative):
         digest = sha_file(path)
         for attempt in range(3):
             try:
                 with self.transfer():
-                    result = self.api.upload_file(path_or_fileobj=path, path_in_repo=relative, repo_id=self.repo,
-                                                  repo_type="dataset", commit_message=f"Add {relative}")
-                    observed = self._download(relative, result.oid)
+                    revision = self._commit_file(path, relative, digest)
+                    observed = self._download(relative, revision)
+                    if observed == digest and self.lfs_clone and relative.endswith(".tar"):
+                        self._retire_lfs(relative, digest)
                 break
             except (requests.ConnectionError, requests.Timeout) as error:
                 if attempt == 2:
@@ -243,7 +290,7 @@ class PrivateHub:
                 raise ValueError(f"private shard transfer failed ({type(error).__name__})") from None
         if observed != digest:
             raise ValueError("published artifact SHA-256 differs from the local shard")
-        return {"path": relative, "sha256": digest, "revision": result.oid, "bytes": path.stat().st_size}
+        return {"path": relative, "sha256": digest, "revision": revision, "bytes": path.stat().st_size}
 
 
 def main():
@@ -256,6 +303,7 @@ def main():
     parser.add_argument("--use-first-raw", type=Path)
     parser.add_argument("--zip-ranges", action="store_true")
     parser.add_argument("--training-order", type=Path)
+    parser.add_argument("--lfs-clone", type=Path, help="dedicated Git LFS checkout of the private dataset")
     parser.add_argument("--prefix", default="v1/real")
     args = parser.parse_args()
     if not 1 <= args.batch_size <= 250:
@@ -270,7 +318,7 @@ def main():
                for p in approved):
         raise ValueError("expected gated, public-domain native leaves")
     source = ArchiveSource(args.delay)
-    hub = PrivateHub(args.repo, os.environ["HF_TOKEN"])
+    hub = PrivateHub(args.repo, os.environ["HF_TOKEN"], lfs_clone=args.lfs_clone)
     aggregate = Counter()
     index = args.work / "real-index.json"
     if index.exists():
