@@ -6,7 +6,7 @@ import hashlib
 import math
 import re
 import unicodedata
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import pypdfium2 as pdfium
 import pypdfium2.raw as C
@@ -42,6 +42,7 @@ class Line:
     text: str | None = None
     reason: str | None = None
     ink: list[Char] = field(default_factory=list)
+    signs_turned: int = 0                       # comparison signs whose layer code was the other one than the ink on the page
 
     @property
     def box(self):
@@ -180,7 +181,87 @@ def _overlap_share(a, b):
     return w * h / small if w > 0 and h > 0 and small > 0 else 0.0
 
 
-def _judge(line: Line):
+SIGN_PAIRS = {"<": ">", ">": "<", "≤": "≥", "≥": "≤", "⩽": "⩾", "⩾": "⩽"}
+SIGN_SCALE = 6          # render scale (px per point) for reading a sign's shape
+SIGN_RATIO = 1.35       # an angle's open side is this much taller than its apex side, or the shape is called unclear
+_HEBREW_LETTER = re.compile("[א-ת]")
+
+
+class _Ink:
+    """The page rendered once; says which way a comparison sign is drawn. The layer's character code is not evidence:
+    producers store the sign that is meant or the one that is drawn, and a right-to-left run draws "<" as ">"."""
+
+    def __init__(self, page):
+        self.page, self._ink = page, None
+
+    def _grid(self):
+        if self._ink is None:
+            import numpy as np
+            self._ink = np.asarray(self.page.render(scale=SIGN_SCALE, grayscale=True).to_numpy()) < 128
+        return self._ink
+
+    def _device(self, x: float, y: float) -> tuple[float, float]:
+        """A point of the page in the rendered grid (the page's own origin, crop box and rotation are the reader's)."""
+        width, height = self.page.get_size()
+        dx, dy = ctypes.c_int(), ctypes.c_int()
+        C.FPDF_PageToDevice(self.page.raw, 0, 0, round(width * SIGN_SCALE), round(height * SIGN_SCALE), 0, x, y, dx, dy)
+        return dx.value, dy.value
+
+    def open_side(self, char: Char) -> str | None:
+        """"left" if the drawn mark opens to the left (a ">" shape), "right" for a "<" shape, None if the ink doesn't say."""
+        ink = self._grid()
+        height = ink.shape[0]
+        left, bottom, right, top = char.box
+        (xa, ya), (xb, yb) = self._device(left, top), self._device(right, bottom)
+        x0, x1, y0, y1 = min(xa, xb) - 1, max(xa, xb) + 2, min(ya, yb) - 1, max(ya, yb) + 2
+        if x0 < 0 or y0 < 0 or x1 > ink.shape[1] or y1 > height or x1 - x0 < 6 or y1 - y0 < 6:
+            return None
+        box = ink[y0:y1, x0:x1]
+        rows, cols = box.any(axis=1), box.any(axis=0)
+        if not rows.any():
+            return None
+        r0, r1 = rows.argmax(), len(rows) - rows[::-1].argmax()
+        c0, c1 = cols.argmax(), len(cols) - cols[::-1].argmax()
+        box = box[r0:r1, c0:c1]
+        if char.text in "≤≥⩽⩾":
+            box = box[: max(4, int(box.shape[0] * .7))]      # the bar under the angle is not part of the shape
+        third = box.shape[1] // 3
+        if third < 2:
+            return None
+
+        def extent(part):
+            hit = part.any(axis=1)
+            return 0 if not hit.any() else len(hit) - hit[::-1].argmax() - hit.argmax()
+
+        a, b = extent(box[:, :third]), extent(box[:, -third:])
+        if b > SIGN_RATIO * max(a, 1):
+            return "right"
+        if a > SIGN_RATIO * max(b, 1):
+            return "left"
+        return None
+
+
+def drawn_signs(chars: list[Char], ink: _Ink) -> tuple[list[Char], str | None, int]:
+    """The line's characters with each comparison sign set to the one the page draws: (chars, reason, count turned).
+    A line with Hebrew letters whose sign can't be read from the ink is refused."""
+    out, turned, hebrew = [], 0, bool(_HEBREW_LETTER.search("".join(c.text for c in chars)))
+    for c in chars:
+        if c.text not in SIGN_PAIRS:
+            out.append(c)
+            continue
+        side = ink.open_side(c)
+        if side is None:
+            if hebrew:
+                return chars, "sign_shape_unclear", 0
+            out.append(c)
+            continue
+        drawn = c.text if (side == "right") == (c.text in "<≤⩽") else SIGN_PAIRS[c.text]
+        turned += drawn != c.text
+        out.append(replace(c, text=drawn))
+    return out, None, turned
+
+
+def _judge(line: Line, shape: _Ink | None = None):
     ink = line.ink
     if any(c.map_error or unicodedata.category(c.text) in ("Co", "Cn", "Cc", "Cs") or c.text == "�" for c in ink):
         return "unmapped_glyph"
@@ -193,10 +274,15 @@ def _judge(line: Line):
     order = sorted(c.index for c in line.chars)
     if any(b - a > READER_GAP for a, b in zip(order, order[1:])):
         return "reader_order_gap"      # characters from far apart in the reader's order: likely two lines side by side
-    visual = clean_chars(_visual(line.chars))
+    chars = line.chars
+    if shape is not None and any(c.text in SIGN_PAIRS for c in chars):
+        chars, reason, line.signs_turned = drawn_signs(chars, shape)
+        if reason:
+            return reason
+    visual = clean_chars(_visual(chars))
     if _LEADER.search(visual.replace(" ", "")):
         return "leader_run"
-    by_reader = sorted((c for c in line.chars), key=lambda c: c.index)
+    by_reader = sorted((c for c in chars), key=lambda c: c.index)
     stream = clean_chars(collapse("".join(c.text for c in by_reader)))
     logical, reason = to_logical(visual, stream)
     if reason:
@@ -212,13 +298,13 @@ def _judge(line: Line):
 
 def page_lines(page) -> list[Line]:
     chars = _dedupe(page_chars(page))
-    lines = []
+    lines, shape = [], _Ink(page)
     for row in _baselines(chars):
         for segment in _segments(row):
             ink = [c for c in segment if not c.text.isspace() and clean_chars(c.text)]
             if not ink:
                 continue
             line = Line(segment, ink=ink)
-            line.reason = _judge(line)
+            line.reason = _judge(line, shape)
             lines.append(line)
     return sorted(lines, key=lambda l: (-l.box[3], -l.box[2]))
