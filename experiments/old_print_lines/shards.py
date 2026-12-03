@@ -123,6 +123,29 @@ def make_shard(approved, raw, path, outcomes):
     return index
 
 
+def staged_shard(path, batch):
+    """Recover a completed local archive if its private transfer was interrupted."""
+    by_id = {page["id"]: page for page in batch}
+    try:
+        with tarfile.open(path, "r:") as archive:
+            summary = json.load(archive.extractfile("summary.json"))
+            pages = [json.loads(line) for line in archive.extractfile("manifest.jsonl")]
+            exported = [page for page in pages if page["kind"] == "real_page"]
+            if [page["id"] for page in exported] != summary["page_ids"]:
+                return None
+            for page in pages:
+                with archive.extractfile(page["image"]) as file:
+                    if hashlib.file_digest(file, "sha256").hexdigest() != page["image_sha256"]:
+                        return None
+                if not archive.getmember(page["area_mask"]).isfile():
+                    return None
+            if any(by_id[p["id"]]["scan_sha256"] != p["scan_sha256"] for p in exported):
+                return None
+            return summary
+    except (OSError, KeyError, tarfile.TarError, TypeError, ValueError):
+        return None
+
+
 def sha_file(path):
     with path.open("rb") as handle:
         return hashlib.file_digest(handle, "sha256").hexdigest()
@@ -278,17 +301,20 @@ def main():
                 if not target.exists():
                     target.hardlink_to(copy)
             shutil.rmtree(args.use_first_raw)
-        outcomes = source.acquire(batch, raw, zip_ranges=args.zip_ranges)
         path = args.work / f"{stem}.tar"
-        summary = make_shard(batch, raw, path, outcomes)
+        summary = staged_shard(path, batch) if path.exists() else None
+        if summary is None:
+            outcomes = source.acquire(batch, raw, zip_ranges=args.zip_ranges)
+            summary = make_shard(batch, raw, path, outcomes)
         if summary["counts"].get("pages", 0):
             records.append({**hub.publish(path, relative), **summary})
         aggregate.update(summary["counts"])
-        write_index(index, aggregate, records, "source_refused" if source.stopped.is_set() else "building")
+        refused = source.stopped.is_set() or any(key.startswith("source_http_") for key in summary["counts"])
+        write_index(index, aggregate, records, "source_refused" if refused else "building")
         path.unlink()
         shutil.rmtree(raw)
         print(stem, summary["counts"], flush=True)
-        if source.stopped.is_set():
+        if refused:
             hub.publish(index, f"{args.prefix}/index.json")
             print("Archive acquisition stopped after HTTP 403 or 429.", flush=True)
             return
