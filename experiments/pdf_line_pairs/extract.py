@@ -200,13 +200,20 @@ class _Ink:
             self._ink = np.asarray(self.page.render(scale=SIGN_SCALE, grayscale=True).to_numpy()) < 128
         return self._ink
 
+    def _device(self, x: float, y: float) -> tuple[float, float]:
+        """A point of the page in the rendered grid (the page's own origin, crop box and rotation are the reader's)."""
+        width, height = self.page.get_size()
+        dx, dy = ctypes.c_int(), ctypes.c_int()
+        C.FPDF_PageToDevice(self.page.raw, 0, 0, round(width * SIGN_SCALE), round(height * SIGN_SCALE), 0, x, y, dx, dy)
+        return dx.value, dy.value
+
     def open_side(self, char: Char) -> str | None:
         """"left" if the drawn mark opens to the left (a ">" shape), "right" for a "<" shape, None if the ink doesn't say."""
         ink = self._grid()
         height = ink.shape[0]
         left, bottom, right, top = char.box
-        x0, x1 = int(left * SIGN_SCALE) - 1, int(right * SIGN_SCALE) + 2
-        y0, y1 = int(height - top * SIGN_SCALE) - 1, int(height - bottom * SIGN_SCALE) + 2
+        (xa, ya), (xb, yb) = self._device(left, top), self._device(right, bottom)
+        x0, x1, y0, y1 = min(xa, xb) - 1, max(xa, xb) + 2, min(ya, yb) - 1, max(ya, yb) + 2
         if x0 < 0 or y0 < 0 or x1 > ink.shape[1] or y1 > height or x1 - x0 < 6 or y1 - y0 < 6:
             return None
         box = ink[y0:y1, x0:x1]

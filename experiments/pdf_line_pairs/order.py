@@ -8,7 +8,11 @@ from bidi.algorithm import get_display
 
 _CONTROLS = dict.fromkeys(map(ord, "​‌‍‎‏؜﻿­‪‫‬‭‮"
                                     "⁦⁧⁨⁩"))
-_BRACKETS = str.maketrans("()[]{}<>", ")(][}{><")
+# characters a right-to-left run mirrors: brackets, and the comparison signs
+_BRACKETS = str.maketrans("()[]{}<>≤≥⩽⩾", ")(][}{><≥≤⩾⩽")
+# the layer may name a drawn bracket by its mirror (pdfium does so in a right-to-left run); a sign is never re-read this way:
+# its shape was set from the ink before the order is taken
+_ONLY_BRACKETS = str.maketrans("()[]{}", ")(][}{")
 _PAIRS = {")": "(", "]": "[", "}": "{"}
 _HEBREW = re.compile("[א-ת]")
 _LATIN = re.compile("[A-Za-z]")
@@ -73,7 +77,7 @@ def to_logical(visual: str, stream: str | None = None) -> tuple[str | None, str 
         stream = None
     readings = [visual]
     if any(c in "()[]{}" for c in visual):
-        readings.append(visual.translate(_BRACKETS))
+        readings.append(visual.translate(_ONLY_BRACKETS))
     found = set()
     for reading in readings:
         images = _preimages(reading, stream)

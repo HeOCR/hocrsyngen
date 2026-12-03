@@ -74,3 +74,46 @@ def test_unreadable_sign_in_hebrew_line_is_refused():
 
     _, reason, _ = extract.drawn_signs(chars, Blind(page))
     assert reason == "sign_shape_unclear"
+
+
+def _parts(parts, crop=None):
+    pdfmetrics.registerFont(TTFont("T", str(FACE)))
+    data = io.BytesIO()
+    page = canvas.Canvas(data, pagesize=(420, 200))
+    if crop:
+        page.setCropBox(crop)
+    page.setFont("T", 14)
+    x = 60
+    for part in parts:
+        page.drawString(x, 120, part)
+        x += pdfmetrics.stringWidth(part, "T", 14) + 5
+    page.showPage()
+    page.save()
+    return pdfium.PdfDocument(data.getvalue())[0]
+
+
+def _text(page):
+    lines = [l for l in extract.page_lines(page) if l.text]
+    assert len(lines) == 1
+    return lines[0].text
+
+
+def _r(text):
+    return text[::-1]
+
+
+# drawn left to right as the page shows it: a "<" shape in a right-to-left line is a ">" in the logical text
+@pytest.mark.parametrize("drawn,logical", [("<", ">"), (">", "<"), ("≤", "≥"), ("≥", "≤")])
+def test_sign_beside_hebrew_keeps_its_shape(drawn, logical):
+    assert _text(_parts(["50", drawn, _r("משקל התיק קטן")])) == f"משקל התיק קטן {logical} 50"
+
+
+@pytest.mark.parametrize("drawn,logical", [("<", ">"), (">", "<"), ("≤", "≥"), ("≥", "≤")])
+def test_sign_inside_brackets_keeps_its_shape(drawn, logical):
+    page = _parts([_r("בלבד"), "(50", drawn, _r("קטן") + ")", _r("המשקל")])
+    assert _text(page) == f"המשקל (קטן {logical} 50) בלבד"
+
+
+def test_page_with_a_crop_box_reads_the_same():
+    page = _parts(["50", "<", _r("משקל התיק קטן")], crop=(30, 20, 420, 200))
+    assert _text(page) == "משקל התיק קטן > 50"
