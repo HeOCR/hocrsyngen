@@ -72,6 +72,11 @@ def main():
     main_table = "\n".join(["| Detector | Found | Cut among found | In a cross-column merge |",
                             "| --- | ---: | ---: | ---: |"] + [
         counts_line(engine, group["all"]["all"]) for engine, group in sorted(real_dev["counts"].items())])
+    synthetic_mark_cuts = []
+    for engine, groups in sorted(syn_dev["counts"].items()):
+        marks = groups["all"]["all"]
+        share = fraction(marks["lines_with_verified_marks_cut"], marks["found_lines_with_verified_marks"])
+        synthetic_mark_cuts.append(f"{engine} clipped marks on {share} found marked lines")
     plan = f"""# Old Hebrew print detector pilot
 
 {data} The 1,000 synthetic pages span five layouts, with 900 for train and 100 for controlled mark diagnostics.
@@ -86,7 +91,7 @@ Set `DATA_REV={args.revision}` and use the [pinned checkout and data preparation
 CUDA_VISIBLE_DEVICES=0 PYTHONPATH="$PWD/paddleocr" python "$SCRIPT/train_oldprint.py" -c oldprint.yml
 ```
 
-Compare the first checkpoint and later checkpoints on the same real development pages. Use synthetic marks only to diagnose crop geometry.
+Compare the first checkpoint and later checkpoints on the same real development pages. In the controlled synthetic diagnostic, {"; ".join(synthetic_mark_cuts)}. Sweep crop padding separately from detector weights and track cross-column merges alongside mark clipping. Real mark clipping has no verified denominator.
 
 Export the chosen checkpoint to ONNX and add it as an opt-in old-print route through HeOCR's existing photo detector, coordinate and crop interfaces. Keep reading order separate. Registered evaluation remains with its owner.
 
