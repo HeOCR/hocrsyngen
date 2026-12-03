@@ -109,6 +109,33 @@ def L_spread(p):
             while y < maxy - size * 3:
                 y, full = p.para(T.paragraph(r, r.randint(1, 3)), xr, y, w, body, size, lead=1.35, maxy=maxy); y += size * .6
                 if full: break
+
+def L_checkform(p):
+    """small-print form: rows of printed boxes (empty or ticked) with a label; labels rich in ס and ם; lone figures beside them"""
+    r = p.r; body, hd = rec_pair(r); size = r.randint(20, 26); m = int(p.W * .06); nc = r.choice([1, 2, 2, 3]); gut = int(p.W * .03); w = (p.W - 2 * m - gut * (nc - 1)) / nc
+    y0 = m; p.col = 0; p.put(T.heading(r), p.W - m, y0 + size * 1.6, hd, int(size * 1.5)); y0 += size * 3.2
+    for c in range(nc):
+        p.col = c; xr = p.W - m - c * (w + gut); y = y0
+        while y < p.H - m - size * 2:
+            if r.random() < .15: p.put(r.choice(T.SAMECH_MEM) + " " + r.choice(T.SAMECH_MEM), xr, y + size * 1.1, hd, int(size * 1.1)); y += size * 2.0; continue
+            state = r.choice(["empty", "empty", "ticked"]); bx = p.checkbox(xr, y + size * .15, size * .9, state)
+            lab = r.choice([r.choice(T.CHECK_LABELS), T.lone_sentence(r), T.heading(r)]); it = p.put(lab, bx[0] - size * .6, y + size, body, size, anchor="r", maxw=w - size * 2)
+            if it and r.random() < .5:                                   # the printed box stands inside the line's polygon (at the start of the line in reading order); the line's text has no box character
+                it["box"] = [min(it["box"][0], bx[0]), min(it["box"][1], bx[1]), max(it["box"][2], bx[2]), max(it["box"][3], bx[3])]
+                p.marks[-1]["item"] = len(p.items) - 1; p.marks[-1]["char_pos"] = 0
+            if it and r.random() < .25: p.put(T.shortfig(r), it["box"][0] - size * .5, y + size, body, size, anchor="r", maxw=size * 4)
+            y += size * 1.9
+def L_figures(p):
+    """clauses and numbers: clause numbers as their own short items, lone figures between words, a grid of 1-3 digit cells, a page number"""
+    r = p.r; body, hd = rec_pair(r); size = r.randint(20, 28); m = int(p.W * .08); xr = p.W - m; w = p.W - 2 * m; y = m
+    y = head_block(p, y, xr, w, hd, size)
+    while y < p.H * .55:
+        n = p.put(f"{r.randint(1, 60)}.", xr, y + size, body, size)
+        if n: p.put(T.lone_sentence(r) + " " + T.sentence(r, .1), n["box"][0] - size * .6, y + size, body, size, anchor="r", maxw=w - size * 3)
+        y += size * 1.9
+    ncols = r.choice([4, 5, 6]); rows = [[T.phrase(r) for _ in range(ncols)]] + [[T.shortfig(r) for _ in range(ncols)] for _ in range(r.randint(6, 14))]
+    cw = [w / ncols] * ncols; p.table(xr, y + size, cw, rows, r.choice(["ruled", "half", "none"]), body, size, header_rows=1, align=["c"] * ncols)
+    p.put(f"- {T.shortfig(r)} -", p.W / 2, p.H - m * .6, body, int(size * .9), anchor="c")
 def L_notice(p):
     r = p.r; body, hd = rec_pair(r); size = r.randint(28, 40); m = int(p.W * .1); xr = p.W - m; w = p.W - 2 * m; y = m
     for _ in range(r.randint(1, 2)): p.put(T.heading(r), xr - (w if r.random() < .0 else 0), y + size * 2, hd, int(size * r.uniform(1.8, 2.6))); y += size * 3.4
@@ -163,6 +190,8 @@ def fill_page(p):
 LAYOUTS = {**({"spread": (L_spread, 3.5)} if os.environ.get("PUBLIC_MIX") else {}), "fulltable": (L_fulltable, 5), "formlines": (L_formlines, 1.5), "prose": (L_prose, 3), "letter": (L_letter, 2), "form": (L_form, 4), "invoice": (L_invoice, 2), "stats": (L_stats, 4), "columns": (L_columns, 3), "notice": (L_notice, 2), "sparse": (L_sparse, 0.6), "receipt": (L_receipt, 1)}
 P_SMALL = 0.0                                      # share of pages printed small (7-10 pt on the sheet): the canvas is made larger with the same font sizes
 SMALL_W = {"fulltable": 3, "stats": 3, "form": 3, "columns": 3, "formlines": 2, "notice": 2, "prose": 2, "letter": 1, "invoice": 2}
+if os.environ.get('FIGS'):                        # batch 3c: lone figures, ס/ם in small print, forms with empty and ticked boxes
+    LAYOUTS['checkform'] = (L_checkform, 6); LAYOUTS['figures'] = (L_figures, 5); SMALL_W['checkform'] = 5; SMALL_W['figures'] = 4
 if os.environ.get('PUBLIC_MIX'):                  # public variant: harder, more varied mix (spreads, 3-4 columns, many-number ruled tables, small print)
     LAYOUTS['columns'] = (L_columns, 4.5); LAYOUTS['fulltable'] = (L_fulltable, 6.5); LAYOUTS['stats'] = (L_stats, 4.5); SMALL_W['spread'] = 2; SMALL_W['columns'] = 4
 def build(seed, layout=None):

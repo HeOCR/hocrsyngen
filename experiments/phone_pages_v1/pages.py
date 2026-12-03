@@ -20,7 +20,7 @@ class Page:
         s.r, s.W, s.H, s.layout = r, W, H, layout
         s.paper = r.choice([255, 255, 250, 245, 240]); s.ink = r.choice([0, 0, 15, 30, 45])
         s.img = Image.new("L", (W, H), s.paper); s.d = ImageDraw.Draw(s.img)
-        s.items, s.tables, s.rules = [], [], []; s.col = 0; s.tid = 0; s.rule_col = s.ink; s.rule_th = 2
+        s.items, s.tables, s.rules, s.marks = [], [], [], []; s.col = 0; s.tid = 0; s.rule_col = s.ink; s.rule_th = 2
     def fontrec(s, kind="body"):
         # sans/serif mix; headings sometimes bold-ish by picking another record
         return s.r.choice(FONTS)
@@ -53,6 +53,14 @@ class Page:
             else: cur.append(w)
         if cur: lines.append(" ".join(cur))
         return lines
+    def checkbox(s, x, y, size, state):
+        """a printed box (right edge x, top y, side size); state 'empty' | 'ticked' (drawn as a check or a cross, recorded as 'check' or 'cross'). Recorded as a non-text MARK, never as text."""
+        l, t, r_, b = x - size, y, x, y + size; w = max(2, int(size / 10)); s.d.rectangle([l, t, r_, b], outline=s.ink, width=w)
+        if state == "ticked": state = s.r.choice(["check", "cross"])        # recorded as two states
+        if state != "empty":
+            if state == "check": s.d.line([(l + size * .2, t + size * .55), (l + size * .42, t + size * .8), (l + size * .85, t + size * .15)], fill=s.ink, width=w + 1)
+            else: s.d.line([(l + size * .2, t + size * .2), (r_ - size * .2, b - size * .2)], fill=s.ink, width=w + 1); s.d.line([(l + size * .2, b - size * .2), (r_ - size * .2, t + size * .2)], fill=s.ink, width=w + 1)
+        s.marks.append({"kind": "checkbox", "state": state, "box": [l, t, r_, b]}); return [l, t, r_, b]
     def hline(s, x1, x2, y, th=2):
         s.d.line([(x1, y), (x2, y)], fill=s.rule_col, width=th); s.rules.append({"p1": [x1, y], "p2": [x2, y], "kind": "h", "thickness": th})
     def vline(s, x, y1, y2, th=2):
