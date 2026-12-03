@@ -56,7 +56,7 @@ For a detached private R2 build, stage `pod_job.sh`, the Python modules it impor
 
 ## Crop padding and reading comparison
 
-`ink_padding.py` estimates whether a line has detached marks and allows more room above and below it when it does. It finds a low-ink boundary on each side of the line in the detector's straightened frame. Adjacent line cores restrict the search and connected ink assigned to those neighbours stays out of the crop. Existing merged detections still count as merges. `measure_padding.py` compares the ordinary and adapted crops against exact synthetic mark positions or manually verified real points.
+`ink_padding.py` keeps HeOCR's existing crop by default. When small detached ink extends beyond a crop boundary near the line's strokes, it looks for a low-ink path on that side in the detector's straightened frame. Adjacent line cores restrict the search and connected ink assigned to those neighbours stays out of the crop. Existing merged detections still count as merges. `measure_padding.py` compares the ordinary and adapted crops against exact synthetic mark positions or manually verified real points.
 
 `read_compare.py` matches each known reference line to at most one detector crop. It runs the same private reader for each crop route and counts unmatched lines as deletions. It aligns Hebrew letters first, then counts point insertion, deletion and substitution separately. Select development books against the reader's exact pinned training list before running it. A set without reference points can report spurious marks as a count. Use `pointed_shard.py` for manually verified development points on individually gated and hash-pinned scan leaves.
 

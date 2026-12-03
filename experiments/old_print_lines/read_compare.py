@@ -185,6 +185,7 @@ def main():
                 print(f"Read {sum(dev_pages.values())} eligible development pages", flush=True)
     args.output.write_text(json.dumps({"dev_pages_by_book": dev_pages, "reader_sha256": args.reader_sha,
                                        "models": {path.stem: digest for path, digest in models},
+                                       "padding_strategy": "detached_ink_guard",
                                        "counts": totals, "cohorts": cohorts}, indent=2, sort_keys=True) + "\n")
 
 

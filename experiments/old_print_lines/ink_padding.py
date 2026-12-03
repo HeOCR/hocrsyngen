@@ -9,7 +9,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from heocr.ocr.pieces import frame
+from heocr.ocr import pieces
 
 
 @dataclass
@@ -52,14 +52,16 @@ def valleys(ink, low, high, goal, height):
 
 class InkPadding:
     def __init__(self, image, detections):
-        self.gray = np.asarray(image.convert("L"))
+        self.image = image.convert("L")
+        self.gray = np.asarray(self.image)
         self.detections = detections
         self.boxes = [p.bbox() for p in detections]
 
     def cut(self, index, render=False):
         piece = self.detections[index]
         line_height = max(4.0, piece.height)
-        width, base_height, back = frame(piece)
+        near = pieces._near(self.detections, index)
+        width, base_height, back = pieces.frame(piece, near)
         reach = max(2, round(0.48 * line_height))
         height = base_height + 2 * reach
         middle = height / 2
@@ -112,6 +114,7 @@ class InkPadding:
         upper = np.minimum(top_last, np.ceil(np.maximum(upper, forbidden_above))).astype(np.int32)
         lower = np.maximum(bottom_first, np.floor(np.minimum(lower, forbidden_below))).astype(np.int32)
 
+        extend_top = extend_bottom = False
         if len(groups) > 1:
             widths, heights, sizes = groups[1:, 2:].T
             cx, cy = centres[1:].T
@@ -119,19 +122,35 @@ class InkPadding:
             satellites = ((widths <= 0.50 * line_height) & (heights <= 0.33 * line_height)
                           & (sizes >= 2) & (np.abs(cy - middle) >= 0.25 * line_height)
                           & (cy > upper[cx]) & (cy < lower[cx]))
-            pointed = np.count_nonzero(satellites) >= max(1, round(width / (18 * line_height)))
-        else:
-            pointed = False
-        margin = (0.38 if pointed else 0.19) * line_height
+            core_columns = np.max(ink[own_core[:, 0]], axis=0, keepdims=True)
+            has_stroke = cv2.dilate(core_columns, np.ones((1, max(3, round(line_height * 0.40))), np.uint8))[0]
+            in_line = (cx >= 0.10 * line_height) & (cx <= width - 0.10 * line_height) & has_stroke[cx].astype(bool)
+            candidates = satellites & in_line & ~np.isin(np.arange(1, len(groups)), other_ids)
+            enough_marks = np.count_nonzero(candidates) >= max(2, round(width / (24 * line_height)))
+            extend_top = enough_marks and np.any(candidates & (cy < reach - 0.5))
+            extend_bottom = enough_marks and np.any(candidates & (cy > height - reach - 0.5))
+        if not extend_top and not extend_bottom:
+            step = max(4, round(piece.height / 2))
+            edges = [*range(0, width, step), width] if piece.bend else [0, width]
+            polygon = [back(x, 0) for x in edges] + [back(x, base_height) for x in reversed(edges)]
+            return Cut(polygon, pieces.cut(self.image, piece, near)[0] if render else None)
+
+        margin = 0.38 * line_height
         top_goal = np.full(width, max(0, reach - margin), dtype=np.float32)
         bottom_goal = np.full(width, min(height - 1, height - reach - 1 + margin), dtype=np.float32)
-        top = valleys(ink, upper, top_last, top_goal, line_height)
-        bottom = valleys(ink, bottom_first, lower, bottom_goal, line_height)
+        top = valleys(ink, upper, top_last, top_goal, line_height) if extend_top else np.full(width, reach)
+        bottom = (valleys(ink, bottom_first, lower, bottom_goal, line_height) if extend_bottom
+                  else np.full(width, height - reach))
         polygon = ([back(x, int(top[x]) - reach) for x in range(width)]
                    + [back(x, int(bottom[x]) - reach) for x in range(width - 1, -1, -1)])
         cropped = None
         if render:
             ordinate = np.arange(height)[:, None]
-            local[(ordinate < top) | (ordinate > bottom) | protected] = 255
-            cropped = Image.fromarray(local[top.min():bottom.max() + 1])
+            masked = (ordinate < top) | (ordinate > bottom) | protected
+            local[masked] = 255
+            begin, end = top.min(), bottom.max() + 1
+            active = np.flatnonzero((ink.astype(bool) & ~masked).any(axis=1))
+            if active.size:
+                begin, end = max(begin, active[0] - 2), min(end, active[-1] + 3)
+            cropped = Image.fromarray(local[begin:end])
         return Cut(polygon, cropped)

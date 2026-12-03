@@ -88,7 +88,8 @@ def main():
             if sum(pages.values()) % 25 == 0:
                 print(f"Measured {sum(pages.values())} development pages", flush=True)
     args.out.write_text(json.dumps({"pages": pages, "models": dict((p.stem, d) for p, d in pins),
-                                    "counts": totals}, indent=2, sort_keys=True) + "\n")
+                                    "padding_strategy": "detached_ink_guard", "counts": totals},
+                                   indent=2, sort_keys=True) + "\n")
 
 
 if __name__ == "__main__":
