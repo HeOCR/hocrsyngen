@@ -46,8 +46,9 @@ def main():
     mode = cli.add_mutually_exclusive_group(required=True)
     mode.add_argument("--local", nargs="+", type=Path)
     mode.add_argument("--real-index", type=Path)
+    mode.add_argument("--synthetic-index", type=Path)
     cli.add_argument("--repo")
-    cli.add_argument("--expected-dev-shards", type=int, default=4)
+    cli.add_argument("--expected-dev-shards", type=int)
     args = cli.parse_args()
     cv2.setNumThreads(1)
     tess = Tesseract.find(model="heocr_modern_measured", psm=3)
@@ -93,13 +94,17 @@ def main():
             fold(path)
     else:
         hub = PrivateHub(args.repo, os.environ["HF_TOKEN"])
-        while len(verified_shards) < args.expected_dev_shards:
-            if not args.real_index.exists():
+        synthetic = args.synthetic_index is not None
+        index_path = args.synthetic_index if synthetic else args.real_index
+        target_count = args.expected_dev_shards or (20 if synthetic else 4)
+        while len(verified_shards) < target_count:
+            if not index_path.exists():
                 time.sleep(8)
                 continue
-            index = json.loads(args.real_index.read_text())
+            index = json.loads(index_path.read_text())
             for shard in index["shards"]:
-                if "/dev-" not in shard["path"] or shard["path"] in verified_shards:
+                known = "/pages-" if synthetic else "/dev-"
+                if known not in shard["path"] or shard["path"] in verified_shards:
                     continue
                 path = args.output.parent / Path(shard["path"]).name
                 with path.open("wb") as destination:
@@ -109,10 +114,10 @@ def main():
                 fold(path)
                 path.unlink()
                 verified_shards.append(shard["path"])
-                print(f"Measured {len(measured)} real development pages", flush=True)
-            if any(key.startswith("source_http_") for key in index["counts"]):
+                print(f"Measured {len(measured)} development pages", flush=True)
+            if not synthetic and index.get("state") in ("complete", "source_refused"):
                 break
-            if len(verified_shards) < args.expected_dev_shards:
+            if len(verified_shards) < target_count:
                 time.sleep(8)
 
     if not measured:

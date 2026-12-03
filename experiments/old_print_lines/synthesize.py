@@ -169,6 +169,19 @@ def old_paper(height, width, seed):
     return np.stack([texture + 5, texture, texture - rng.uniform(9, 19)], axis=-1).clip(0, 255).astype(np.uint8)
 
 
+def encode_paper(paper):
+    """Keep exact pixel positions in a compact, warm 64-tone PNG."""
+    tone = np.minimum((paper[:, :, 1].astype(np.uint16) + 2) // 4, 63).astype(np.uint8)
+    image = Image.fromarray(tone).convert("P")
+    warm = int(paper[0, 0, 1]) - int(paper[0, 0, 2])
+    palette = [value for level in range(64)
+               for value in (min(255, 4 * level + 5), 4 * level, max(0, 4 * level - warm))]
+    image.putpalette(palette + [0, 0, 0] * 192)
+    output = io.BytesIO()
+    image.save(output, "PNG", compress_level=4)
+    return output.getvalue()
+
+
 def select_line(bank, role, width, height, rng, stretch=True):
     if role in bank:
         pool = bank[role]
@@ -277,7 +290,7 @@ def generate(bank_path, out, start, count, seed, priors=None):
             # Every tenth page in each layout is diagnostics-only.
             page["split"] = "dev" if index // len(KINDS) % 10 == 9 else "train"
             page["image"] = f'pages/{page["id"]}.png'
-            put_bytes(archive, page["image"], encode(paper))
+            put_bytes(archive, page["image"], encode_paper(paper))
             pages.append(page)
         put_bytes(archive, "manifest.jsonl",
                   "".join(json.dumps(p, ensure_ascii=False, sort_keys=True) + "\n" for p in pages).encode())

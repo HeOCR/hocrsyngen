@@ -43,6 +43,8 @@ def encode(array, fmt="PNG", *, quality=94):
         fmt = "PNG"
     if fmt == "JPEG":
         image.save(out, fmt, quality=quality)
+    elif fmt == "WEBP":
+        image.save(out, fmt, quality=quality, method=3)
     else:
         image.save(out, fmt, compress_level=2)
     return out.getvalue()
@@ -77,10 +79,12 @@ def page_raster(raw, page):
 def record_page(page, raw):
     page, gray = page_raster(raw, page)
     areas, columns, unknown = classify(page, gray)
+    training = page["split"] == "train"
+    extension = "webp" if training else "jpg"
     page = {**page, "source_revision": REVISION, "kind": "real_page", "unassigned_ink_fraction": unknown,
-            "image": f'pages/{page["id"]}.jpg', "area_mask": f'areas/{page["id"]}.png'}
-    quality = 94 if page["split"] == "dev" else 84
-    data = encode(gray, "JPEG", quality=quality)
+            "image": f'pages/{page["id"]}.{extension}', "area_mask": f'areas/{page["id"]}.png'}
+    quality = 84 if training else 94
+    data = encode(gray, "WEBP", quality=82) if training else encode(gray, "JPEG", quality=quality)
     page["image_sha256"] = hashlib.sha256(data).hexdigest()
     result = [(page, data, encode(areas, "CLASS"))]
     for role, box, lines in columns:

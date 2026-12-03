@@ -18,7 +18,7 @@ Every configuration has row IDs, line boxes and page ordinals. The `image_sha256
 
 ## Build and verify one shard at a time
 
-Use Python 3.12 with `huggingface_hub`, `pyarrow`, `requests`, `numpy`, `opencv-python-headless` and `Pillow` with JPEG 2000. Set `SCRIPT`, `WORK` and `GATE` to the experiment, scratch and approved `exclude_test_pages.py` checkout paths. Load the authorized private Hub token through `HF_TOKEN`. To serialize Hub transfers from concurrent stages, set `HEOCR_HUB_LOCK` to one lockfile inside scratch.
+Use Python 3.12 with `huggingface_hub`, `pyarrow`, `requests`, `numpy`, `opencv-python-headless` and `Pillow` with JPEG 2000 and WebP. Set `SCRIPT`, `WORK` and `GATE` to the experiment, scratch and approved `exclude_test_pages.py` checkout paths. Load the authorized private Hub token through `HF_TOKEN`. To serialize Hub transfers from concurrent stages, set `HEOCR_HUB_LOCK` to one lockfile inside scratch.
 
 ```sh
 python "$SCRIPT/metadata.py" "$WORK/metadata"
@@ -31,7 +31,7 @@ The range reader requests annotation columns and avoids image columns. The Mac g
 
 The optional ZIP transport reads its directory and then exact byte spans that contain consecutive approved members only. A strong ETag and exact HTTP range response are required throughout. Unsupported range requests are closed before reading the body and the client falls back to the approved individual leaf addresses.
 
-Published page images are grayscale JPEGs. Training leaves are prepared at 1,536 pixels on the long edge, with a 2,048-pixel initial shard for the line bank. Development leaves retain up to 2,560 pixels. The manifest preserves native dimensions, line rectangles and scan SHA-256 alongside the published image's dimensions, rescaled polygons and own SHA-256. The full-page score uses the published development image. Reading order groups independently numbered streams: Gemara, Rashi or Rashbam, then Tosafot.
+Published page images are grayscale. Training leaves use WebP at a 1,536-pixel long edge, with a 2,048-pixel JPEG initial shard for the line bank. Development leaves use JPEG at up to 2,560 pixels. The manifest preserves native dimensions, line rectangles and scan SHA-256 alongside the published image's dimensions, rescaled polygons and own SHA-256. The full-page score uses the published development image. Reading order groups independently numbered streams: Gemara, Rashi or Rashbam, then Tosafot.
 
 Each PNG area map uses three integer values: 0 (ignore), 1 (sure background) and 2 (known line). Sure background is restricted to empty edge bands and safely blank pixels inside complete annotated column sections. Unassigned ink and uncertain spaces stay ignored. Every gate-approved page with intact source bytes is retained even when only a small part of its text is annotated. A complete column section also becomes a separate sample if its crop excludes adjacent print and a conservative connected-ink check finds no missing line. Derived regions inherit the parent split.
 
