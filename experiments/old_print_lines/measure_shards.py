@@ -42,6 +42,8 @@ def process(shard, detect):
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--onnx", type=Path, required=True)
+    cli.add_argument("--onnx-sha256", default=PHOTO_DETECTOR.sha256,
+                     help="verify this exact detector pin when comparing a new checkpoint")
     cli.add_argument("--output", type=Path, required=True)
     mode = cli.add_mutually_exclusive_group(required=True)
     mode.add_argument("--local", nargs="+", type=Path)
@@ -57,7 +59,7 @@ def main():
     def detect(item):
         page, data = item
         if not hasattr(local, "photo"):
-            local.photo = pieces.Detector(args.onnx, PHOTO_DETECTOR.sha256, threads=1)
+            local.photo = pieces.Detector(args.onnx, args.onnx_sha256, threads=1)
         image = Image.open(io.BytesIO(data)).convert("L")
         ink = foreground(np.asarray(image), line_scale(page["lines"]))
         predictions = {
@@ -126,7 +128,7 @@ def main():
               "pages": len(measured), "pages_by_layout": dict(page_counts),
               "measured_shards": verified_shards,
               "median_unassigned_ink_fraction": median(coverage) if coverage else None,
-              "tesseract": tess.provenance(), "ppocrv5_mobile_sha256": PHOTO_DETECTOR.sha256,
+              "tesseract": tess.provenance(), "ppocrv5_mobile_sha256": args.onnx_sha256,
               "counts": counts}
     args.output.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n")
 
