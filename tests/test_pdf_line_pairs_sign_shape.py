@@ -117,3 +117,9 @@ def test_sign_inside_brackets_keeps_its_shape(drawn, logical):
 def test_page_with_a_crop_box_reads_the_same():
     page = _parts(["50", "<", _r("משקל התיק קטן")], crop=(30, 20, 420, 200))
     assert _text(page) == "משקל התיק קטן > 50"
+
+
+@pytest.mark.parametrize("logical", ["(המשקל של התיק קטן", "המשקל של התיק קטן)", "המשקל [של התיק קטן", "משקל (50 > קטן מ-100) בלבד"])
+def test_brackets_are_set_from_the_ink_even_when_a_line_is_unbalanced(logical):
+    # the line as the page draws it, left to right; pdfium names a bracket of a right-to-left run by its mirror
+    assert _text(_parts([display(logical)])) == logical
