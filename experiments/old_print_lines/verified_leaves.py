@@ -79,7 +79,8 @@ def prepare(catalogues, parts, work, development_books, limit):
             write_row(units, {"id": page["id"], "source": source, "pins": pins,
                               "lines": ordinal_aliases(page["book"], page["leaf"]) + [
                 {"id": line["id"], "text": line["text"], "item_id": line["id"],
-                 "source": {"source_id": line["source_id"], "transcription_id": line.get("transcription_id")},
+                 "source": {"source_id": line.get("source_id") or page["book"],
+                            "transcription_id": line.get("transcription_id")},
                  "pins": {"crop_sha256": line["image_sha256"]} if line.get("image_sha256") else {}}
                 for line in ordered]})
             write_row(candidates, {**page, "scan_url": page["leaf_url"], "image_licence_basis": "pd_il",
