@@ -7,6 +7,7 @@ from collections import Counter
 import hashlib
 import json
 from pathlib import Path
+import re
 import tarfile
 import tempfile
 
@@ -25,6 +26,9 @@ def prepare(source_list, output):
     counts = Counter()
     with tempfile.TemporaryDirectory() as scratch, tarfile.open(output, "w") as destination:
         for page in json.loads(source_list.read_text()):
+            if (not re.fullmatch(r"[a-f0-9]{40}", page.get("gate_revision", ""))
+                    or not re.fullmatch(r"[a-f0-9]{64}", page.get("gate_input_sha256", ""))):
+                raise ValueError("the pointed development leaf lacks a pinned gate run")
             row = {"id": page["id"], "scan_url": page["leaf_url"], "scan_sha256": page["scan_sha256"]}
             result = source.fetch(row, Path(scratch))
             if result != "downloaded":

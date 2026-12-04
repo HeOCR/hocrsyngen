@@ -43,6 +43,7 @@ trap 'rm -rf runtime' EXIT
     books=()
     development=(runtime/keep/real/dev-*.tar)
     if [[ -f in/pointed-reviewed.json ]]; then
+        cp in/pointed-reviewed.json keep/pointed-reviewed.json
         if python in/pointed_shard.py in/pointed-reviewed.json runtime/pointed.tar; then
             python in/measure_padding.py keep/pointed-padding.json --onnx "${models[@]}" --jobs 3 --shards runtime/pointed.tar
             tar -xOf runtime/pointed.tar mark-review.json > keep/mark-review.json

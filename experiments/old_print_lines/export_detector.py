@@ -19,11 +19,17 @@ def export(paddleocr, config, checkpoint, destination):
         subprocess.run(["paddle2onnx", "--model_dir", str(model), "--model_filename", graph.name,
                         "--params_filename", parameters.name, "--save_file", str(destination),
                         "--opset_version", "12"], check=True)
+        import numpy as np
         import onnxruntime
         options = onnxruntime.SessionOptions()
         options.intra_op_num_threads = 1
+        options.log_severity_level = 3
         session = onnxruntime.InferenceSession(str(destination), options, providers=["CPUExecutionProvider"])
-        assert len(session.get_inputs()[0].shape) == 4
+        name = session.get_inputs()[0].name
+        sample = np.zeros((1, 3, 96, 128), dtype=np.float32)
+        planes = session.run(None, {name: sample})[0]
+        if planes.shape != (1, 1, 96, 128) or not np.isfinite(planes).all():
+            raise ValueError("ONNX detector does not return a finite page-resolution probability map")
 
 
 def main():

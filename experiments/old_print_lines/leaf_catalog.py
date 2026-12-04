@@ -10,7 +10,7 @@ import json
 from pathlib import Path
 import re
 import time
-from urllib.parse import quote, unquote, urljoin, urlsplit
+from urllib.parse import parse_qsl, quote, unquote, urljoin, urlsplit
 import xml.etree.ElementTree as ET
 
 from huggingface_hub import HfApi
@@ -161,13 +161,15 @@ class Sources:
                 file = page.get("imageinfo", [{}])[0]
             thumbnail = urlsplit(file.get("thumburl", ""))
             canvas = re.search(r"/(?:lossy-)?page1-(?=\d+px-)", thumbnail.path)
-            if (file.get("sha1") != digest or thumbnail.scheme != "https" or thumbnail.query
+            query_fields = {name for name, _ in parse_qsl(thumbnail.query, keep_blank_values=True)}
+            if (file.get("sha1") != digest or thumbnail.scheme != "https"
+                    or not query_fields <= {"utm_source", "utm_campaign", "utm_content"}
                     or thumbnail.hostname not in {"upload.wikimedia.org", "thumb.wikimedia.org"}
                     or file.get("mime") not in {"application/pdf", "image/vnd.djvu"}
                     or not isinstance(file.get("pagecount"), int) or not canvas):
                 self.commons_files[key] = None
             else:
-                self.commons_files[key] = thumbnail, file["pagecount"], canvas.end() - 2
+                self.commons_files[key] = thumbnail._replace(query=""), file["pagecount"], canvas.end() - 2
         match = self.commons_files[key]
         if match is None or not 1 <= ordinal <= match[1]:
             raise Unverified("commons_render_does_not_match_file_and_page")
