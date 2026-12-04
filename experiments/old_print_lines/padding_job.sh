@@ -25,7 +25,6 @@ trap 'rm -rf runtime' EXIT
     export HEOCR_MODELS="$PWD/runtime/models"
     python -c 'from heocr.models import download; download("ppocrv5_mobile_det"); download("heocr_modern_measured")'
 
-    printf 'scoring ink padding\n' > keep/status.txt
     model="$HEOCR_MODELS/ppocrv5_mobile_det.onnx"
     models=("$model")
     if [[ -n ${WEIGHTS_SHA:-} ]]; then
@@ -37,19 +36,18 @@ trap 'rm -rf runtime' EXIT
         test "${#trained[@]}" -gt 0
         models+=("${trained[@]}")
     fi
-    python in/measure_padding.py keep/real-padding.json --onnx "${models[@]}" --jobs 3 --shards runtime/keep/real/dev-*.tar
-    python in/measure_padding.py keep/synthetic-padding.json --onnx "${models[@]}" --jobs 3 --shards runtime/keep/synthetic/pages-*.tar
     references=()
     books=()
     development=(runtime/keep/real/dev-*.tar)
+    pointed_shards=()
     if [[ -f in/pointed-reviewed.json ]]; then
         cp in/pointed-reviewed.json keep/pointed-reviewed.json
         if python in/pointed_shard.py in/pointed-reviewed.json runtime/pointed.tar; then
-            python in/measure_padding.py keep/pointed-padding.json --onnx "${models[@]}" --jobs 3 --shards runtime/pointed.tar
             tar -xOf runtime/pointed.tar mark-review.json > keep/mark-review.json
             tar -xOf runtime/pointed.tar references.json > runtime/references.json
             references+=(--references runtime/references.json)
             development+=(runtime/pointed.tar)
+            pointed_shards+=(runtime/pointed.tar)
             mapfile -t books < <(python -c 'import json; print("\n".join(p["book"] for p in json.load(open("in/pointed-reviewed.json")) if p["reader_eligible"]))')
         else
             printf 'pointed source acquisition stopped\n' > keep/pointed-status.txt
@@ -61,6 +59,12 @@ trap 'rm -rf runtime' EXIT
         python in/read_compare.py keep/recognition.json --reader runtime/reader.onnx --reader-sha "$READER_SHA" \
           --books "$DEV_BOOK" "${books[@]}" --jobs 3 --detectors "${models[@]}" --shards "${development[@]}" "${references[@]}"
     fi
+    printf 'scoring ink padding\n' > keep/status.txt
+    if (( ${#pointed_shards[@]} )); then
+        python in/measure_padding.py keep/pointed-padding.json --onnx "${models[@]}" --jobs 3 --shards "${pointed_shards[@]}"
+    fi
+    python in/measure_padding.py keep/real-padding.json --onnx "${models[@]}" --jobs 3 --shards runtime/keep/real/dev-*.tar
+    python in/measure_padding.py keep/synthetic-padding.json --onnx "${models[@]}" --jobs 3 --shards runtime/keep/synthetic/pages-*.tar
     printf 'padding measurement complete\n' > keep/status.txt
 ) &
 child=$!
