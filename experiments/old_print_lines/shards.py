@@ -60,7 +60,11 @@ def page_raster(raw, page):
     long_edge = 2560 if page["split"] == "dev" else 1536
     with Image.open(io.BytesIO(data)) as image:
         source_width, source_height = image.size
-        if page["split"] == "train" and max(image.size) >= 2 * long_edge:
+        rotation = page.get("raster_rotation", 0)
+        if rotation:
+            image = image.rotate(rotation, expand=True)
+            source_width, source_height = image.size
+        elif page["split"] == "train" and max(image.size) >= 2 * long_edge:
             image.reduce = 1
         original = np.asarray(image.convert("L"))
     scale = min(1, long_edge / max(source_width, source_height))
