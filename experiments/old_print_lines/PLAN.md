@@ -4,13 +4,15 @@ Start from PaddleOCR's full PP-OCRv5 mobile detection checkpoint. Use one secure
 
 Use 1,536 × 1,536 input with aspect-preserving downsampling and square padding. Pad complete column sections at their original scale. Batch 4, eight maximum epochs, Adam with 0.00025 initial learning rate, one warmup epoch and a checkpoint every epoch. Use training volumes only, plus the complete training region crops and synthetic training partition. Keep layout, reading order and region labels in the dataset metadata. The DB loss uses the line polygons and excludes unknown pixels from both masks. The packed label file also provides PaddleOCR's `###` ignore polygons.
 
-On the GPU machine, set `SCRIPT` to the experiment in the pinned checkout. Stage `output.tar` through the approved private R2 input path. Set `ARCHIVE` to its local path and `ARCHIVE_SHA256` to the digest in the matching R2 manifest.
+On the GPU machine, activate a Python 3.11 virtual environment and set `SCRIPT` to the experiment in the pinned checkout. Stage `output.tar` through the approved private R2 input path. Set `ARCHIVE` to its local path and `ARCHIVE_SHA256` to the digest in the matching R2 manifest. The detached entry point is `gpu_job.sh`.
 
 ```sh
 git clone https://github.com/PaddlePaddle/PaddleOCR.git paddleocr
 git -C paddleocr checkout 5cf92330404ea5860077b488557bdce2268e980e
 python -m pip install paddlepaddle-gpu==3.2.1 -i https://www.paddlepaddle.org.cn/packages/stable/cu126/
-python -m pip install -r paddleocr/requirements.txt huggingface_hub pyarrow PyYAML
+python -m pip install -r paddleocr/requirements.txt 'numpy<2' 'opencv-python<4.12' \
+  'opencv-contrib-python<4.12' 'setuptools==80.9.0' 'paddle2onnx==2.1.0' huggingface_hub onnxruntime
+python -c 'import paddle; paddle.set_device("gpu:0"); assert (paddle.ones([1]) + 1).item() == 2'
 printf '%s  %s\n' "$ARCHIVE_SHA256" "$ARCHIVE" | sha256sum -c -
 tar -xf "$ARCHIVE" keep/real keep/synthetic keep/PLAN.md
 python "$SCRIPT/prepare_paddle.py" packed keep/real/*.tar keep/synthetic/pages-*.tar --size 1536
