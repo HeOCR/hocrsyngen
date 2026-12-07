@@ -1081,13 +1081,21 @@ def _otsu_bin(img: Image.Image) -> Image.Image:
     return img.point(lambda v: 255 if v > t else 0)
 
 
-def _gradient(size: tuple[int, int], rng: random.Random, lo: float, hi: float) -> Image.Image:
-    g = Image.linear_gradient("L").rotate(rng.uniform(0, 360), resample=Image.Resampling.BICUBIC, expand=False,
-                                          fillcolor=128).resize(size, Image.Resampling.BILINEAR)
+def _gradient(size: tuple[int, int], rng: random.Random, lo: float, hi: float, *, overscan=False) -> Image.Image:
+    angle = rng.uniform(0, 360)
+    g = Image.linear_gradient("L")
+    if overscan:
+        # Rotate on a larger field and crop inside it so the lighting has no fill edges.
+        g = g.resize((362, 362), Image.Resampling.BILINEAR)
+    g = g.rotate(angle, resample=Image.Resampling.BICUBIC, expand=False, fillcolor=128)
+    if overscan:
+        g = g.crop((53, 53, 309, 309))
+    g = g.resize(size, Image.Resampling.BILINEAR)
     return _lut(g, lambda v: 255 * (lo + (hi - lo) * v / 255))
 
 
-def photometric(img: Image.Image, model: str, rng: random.Random, paper_fill: int) -> tuple[Image.Image, dict]:
+def photometric(img: Image.Image, model: str, rng: random.Random, paper_fill: int, *,
+                overscan_lighting=False) -> tuple[Image.Image, dict]:
     p: dict = {}
     if model == "clean":
         return img, p
@@ -1163,7 +1171,7 @@ def photometric(img: Image.Image, model: str, rng: random.Random, paper_fill: in
         return img, p
     # phone_photo
     lo = rng.uniform(0.62, 0.9)
-    img = ImageChops.multiply(img, _gradient(img.size, rng, lo, 1.0))
+    img = ImageChops.multiply(img, _gradient(img.size, rng, lo, 1.0, overscan=overscan_lighting))
     v = Image.radial_gradient("L").resize(img.size, Image.Resampling.BILINEAR)
     vig = rng.uniform(0.05, 0.25)
     img = ImageChops.multiply(img, _lut(v, lambda x: 255 * (1 - vig * (x / 255) ** 2)))
