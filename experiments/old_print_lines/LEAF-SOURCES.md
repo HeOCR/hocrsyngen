@@ -1,6 +1,6 @@
 # Individually addressed old-print scans
 
-The metadata catalogue found 22,496 individual scan addresses among 22,951 public-domain page records in the pinned line-pair release. Of those, 19,375 come from parts other than the Vilna Talmud. The counts describe page records within each part, so two parts can cite the same original page. [Pinned line-pair release](https://huggingface.co/datasets/HeOCR/hebrew-print-line-pairs/tree/70ebb7114c3513e162559a674485cc0a0a0a12b5)
+The metadata catalogue found 22,496 individual scan addresses among 22,951 public-domain page records in the now-withdrawn v2-p7.1 revision `70ebb7114c3513e162559a674485cc0a0a0a12b5`. Of those, 19,375 come from parts other than the Vilna Talmud. The counts describe page records within each part, so two parts can cite the same original page. New builds use [line pairs v2-p7.2](https://huggingface.co/datasets/HeOCR/hebrew-print-line-pairs/tree/v2-p7.2).
 
 | Part | Public-domain pages | Verified addresses | Missing evidence |
 | --- | ---: | ---: | --- |

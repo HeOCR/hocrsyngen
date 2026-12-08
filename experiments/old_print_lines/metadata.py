@@ -16,7 +16,7 @@ from huggingface_hub import HfApi
 import requests
 
 REPO = "HeOCR/hebrew-print-line-pairs"
-REVISION = "70ebb7114c3513e162559a674485cc0a0a0a12b5"
+REVISION = "ecf72c55ccfb71ce755c1aa4f7eca526abba5782"
 COLUMNS = {
     "id", "bbox", "scan_page", "scan_url", "source_id", "scan_file",
     "scan_digest", "scan_sha1", "transcription_id", "image_sha256",

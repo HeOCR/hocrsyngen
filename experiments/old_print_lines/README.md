@@ -1,10 +1,10 @@
 # Old Hebrew print line geometry
 
-This experiment turns a pinned subset of [HeOCR Hebrew print line pairs v2-p7.1](https://huggingface.co/datasets/HeOCR/hebrew-print-line-pairs/tree/70ebb7114c3513e162559a674485cc0a0a0a12b5) into real page and line geometry. It runs outside the generator package and uses the existing HeOCR exclusion program. Coordinates are in the original scan's pixel grid with a top-left origin. The output excludes transcription text.
+This experiment turns a pinned subset of [HeOCR Hebrew print line pairs v2-p7.2](https://huggingface.co/datasets/HeOCR/hebrew-print-line-pairs/tree/v2-p7.2) into real page and line geometry. It runs outside the generator package and uses the existing HeOCR exclusion program. Coordinates are in the original scan's pixel grid with a top-left origin. The output excludes transcription text.
 
 | Part | Rows | Page locator and scan | Box | Native polygon | Region |
 | --- | ---: | --- | --- | --- | --- |
-| Default | 47,979 | Scan file, ordinal, Wikisource page ID, document SHA-1 | Yes | No | No |
+| Default | 47,120 | Scan file, ordinal, Wikisource page ID, document SHA-1 | Yes | No | No |
 | P1 | 12,465 | Source ID, ordinal, PDF URL and digest | Yes | No | No |
 | P2 | 5,031 | Source ID, native leaf, individual JP2 URL and SHA-256 | Yes | No | Gemara, Rashi, Rashbam, Tosafot via witness |
 | P3 | 8,449 | Source ID, ordinal, PDF URL and digest | Yes | No | No. Historical press uses column order upstream. |
