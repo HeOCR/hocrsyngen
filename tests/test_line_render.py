@@ -24,6 +24,7 @@ from hocrsyngen.line_render import (
     read_lines,
     render_line,
     render_lines,
+    pointed_font_faults,
 )
 
 pytestmark = pytest.mark.skipif(not features.check("raqm"), reason="needs Pillow with libraqm (see AGENTS.md)")
@@ -32,7 +33,7 @@ SIZE = 40
 # Added from google/fonts 3cb0866 (OFL-1.1); see the font manifest notes.
 NEW_FACES = ("noto-sans-hebrew", "noto-serif-hebrew", "assistant", "heebo", "rubik", "miriam-libre")
 # Office faces from google/fonts 7af0d90 (OFL-1.1): metric-compatible stand-ins for Arial, Times and Courier, plus Open Sans.
-OFFICE_FACES = ("arimo", "tinos-regular", "tinos-bold", "cousine-regular", "cousine-bold", "open-sans")
+OFFICE_FACES = ("arimo", "tinos-bold", "cousine-regular", "cousine-bold", "open-sans")
 EXPANSION_FACES = ("bona-nova", "cardo", "fredoka", "ibm-plex-sans-hebrew", "karantina", "lunasima", "m-plus-1p",
                    "secular-one", "suez-one", "varela-round")
 # Signs a face lacks, by the coverage check recorded in the manifest notes.
@@ -300,11 +301,13 @@ def test_weight_applies_to_variable_faces_only(tmp_path):
 
 def test_refuses_combining_marks_the_face_lacks_and_keeps_niqqud_it_has(tmp_path):
     # A line with a ta'am must be refused on a face without te'amim (the mark would vanish from the image while the
-    # label keeps it) and rendered on a face that has them (the two Noto faces); a pointed line renders everywhere.
+    # label keeps it) and rendered on a face that has them (the two Noto faces); a pointed line renders on every face
+    # that places vowel marks correctly (test_mark_placement.py covers the ones that don't).
     rows = [{"id": "taam", "text": "בְּרֵאשִׁ֖ית בָּרָא"}, {"id": "niqqud", "text": "שָׁלוֹם עוֹלָם"}]
-    with_teamim = {"noto-sans-hebrew", "noto-serif-hebrew", "arimo", "tinos-regular", "tinos-bold", "cousine-regular", "cousine-bold"}
+    with_teamim = {"noto-sans-hebrew", "noto-serif-hebrew", "arimo", "tinos-bold", "cousine-regular", "cousine-bold"}
     with_teamim.update(("cardo", "lunasima", "m-plus-1p"))
-    for f in governed_faces():
+    faces = governed_faces()
+    for f in faces.keys() - pointed_font_faults(faces.values(), (400, 400)).keys():
         s = render_lines(rows, tmp_path / f, seed=1, fonts=[f])
         ref = {r["id"]: r for r in s["refused"]}
         if f in with_teamim:

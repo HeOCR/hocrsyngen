@@ -15,6 +15,9 @@ Rules:
 - Bidi is resolved by Pillow's libraqm backend (the Unicode Bidirectional Algorithm with an RTL base direction), so
   Latin and digit runs stay left-to-right and paired brackets are mirrored. Pillow without libraqm is refused.
 - A line with a character the chosen face cannot draw (it would render as .notdef) is refused, not rendered.
+- When any line has vowel marks, every font file is first tested with each letter and mark (``mark_placement``). A named
+  font that misplaces or hides a mark stops the run; with no fonts named, such fonts are left out of the whole run and
+  listed in ``summary.json`` as ``fonts_left_out_for_marks``.
 - Fonts are assigned by a seeded balanced permutation over groups (or lines when there is no ``group``); counts differ
   by at most one. Lines of a group share face, size and weight, so a sitting reads like one document.
 - With the same assigned face, a line's group and line seeds make it render identically across batches.
@@ -41,6 +44,7 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, features
 from .assets import default_font_manifest_path
 from .font_exclusion import check_font
 from .io import load_simple_font_manifest
+from .mark_placement import describe, has_vowel_marks, mark_faults
 from .text_shaping import ShapingError, check_shaping, covers as _covers, missing_characters
 
 LINE_RENDER_SCHEMA = "hocrsyngen_line_render.v1"
@@ -163,6 +167,20 @@ def face_weight(face: GovernedFace, wanted: int) -> tuple[int | None, bool]:
     if ax is None:
         return None, False
     return max(ax[0], min(ax[2], wanted)), True
+
+
+def pointed_font_faults(faces: Iterable[GovernedFace], weight_range: tuple[int, int]) -> dict[str, dict]:
+    """{face id: {"weight", "faults"}} for faces that misplace or hide a vowel mark at the lightest, middle or heaviest
+    weight the run can use."""
+    lo, hi = weight_range
+    out: dict[str, dict] = {}
+    for face in faces:
+        for weight in dict.fromkeys(face_weight(face, w)[0] for w in (lo, (lo + hi) // 2, hi)):
+            faults = mark_faults(str(face.path), weight)
+            if faults:
+                out[face.id] = {"weight": weight, "faults": faults}
+                break
+    return out
 
 
 def measure_band(img: Image.Image, ink: int, paper: int) -> dict:
@@ -456,6 +474,15 @@ def render_lines(
         if r["id"] in seen:
             raise ValueError(f"duplicate line id {r['id']!r}")
         seen.add(r["id"])
+    left_out = {}
+    if any(has_vowel_marks(unicodedata.normalize("NFC", r["text"])) for r in rows):
+        left_out = pointed_font_faults([governed[f] for f in chosen], weight_range)
+        if left_out and fonts:
+            raise ValueError("these font files misplace or hide vowel marks, so they can't draw pointed lines: " + "; ".join(
+                f"{f} ({governed[f].file}, weight {v['weight'] or 'fixed'}): {describe(v['faults'])}" for f, v in left_out.items()))
+        chosen = [f for f in chosen if f not in left_out]
+        if not chosen:
+            raise ValueError("no font of this preset draws every vowel mark correctly")
     out = Path(output); (out / "lines").mkdir(parents=True, exist_ok=True)
     key = {r["id"]: ("group:" + r["group"]) if r.get("group") else ("line:" + r["id"]) for r in rows}
     assign_k = _balanced_faces(list(key.values()), chosen, seed)
@@ -508,6 +535,8 @@ def render_lines(
                "preset_definition": asdict(LINE_PRESETS[preset]), "size_mode": mode, f"{mode}_range": [lo, hi],
                "weight_range": [wlo, whi], "band_def": band_def if mode == "band" else None, "groups": len({r["group"] for r in rows if r.get("group")}), "seed": seed,
                "font_manifest_sha256": _sha256(mpath), "hocrsyngen_version": version, "synthetic": "rendered"}
+    if left_out:
+        summary["fonts_left_out_for_marks"] = {f: {"file": governed[f].file, "sha256": governed[f].sha256, **v} for f, v in left_out.items()}
     if preset == HANDWRITING_PRESET:
         summary["preset_definition"].update(HANDWRITING_JITTER)
     (out / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=1), encoding="utf-8")
