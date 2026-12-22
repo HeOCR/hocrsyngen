@@ -33,7 +33,7 @@ SIZE = 40
 # Added from google/fonts 3cb0866 (OFL-1.1); see the font manifest notes.
 NEW_FACES = ("noto-sans-hebrew", "noto-serif-hebrew", "assistant", "heebo", "rubik", "miriam-libre")
 # Office faces from google/fonts 7af0d90 (OFL-1.1): metric-compatible stand-ins for Arial, Times and Courier, plus Open Sans.
-OFFICE_FACES = ("arimo", "tinos-bold", "cousine-regular", "cousine-bold", "open-sans")
+OFFICE_FACES = ("arimo", "tinos-regular", "tinos-bold", "cousine-regular", "cousine-bold", "open-sans")
 EXPANSION_FACES = ("bona-nova", "cardo", "fredoka", "ibm-plex-sans-hebrew", "karantina", "lunasima", "m-plus-1p",
                    "secular-one", "suez-one", "varela-round")
 # Signs a face lacks, by the coverage check recorded in the manifest notes.
