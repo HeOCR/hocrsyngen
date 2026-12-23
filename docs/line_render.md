@@ -102,3 +102,16 @@ All presets work at line level. `modern_print_scan_v1` (light) is the default, a
 `modern_print_scan_v1_small_inky` aims at the small, inked rendering that hurt R8b on Brainin IA. R8c step 0 found that loss came from face shape at small size, not from noise. For the per-face question, set `--band-range` and `--weight-range` before you raise the preset.
 
 — synth-gen[claude/claude-code#shay-macbook-m4]@heocr/opensource
+
+## Vowel marks: each font file is tested first
+
+If any input line has vowel marks, `render-lines` draws every letter with every mark in each font file at the lightest,
+middle and heaviest weight of the run, before it writes anything. A mark counts as faulty when it sits away from its
+letter, or can't be seen, on at least 20% of the letters.
+
+- A font named with `--fonts` that fails stops the run, with the file name and the faulty marks.
+- With no `--fonts`, failing fonts are left out of the whole run and listed in `summary.json` as `fonts_left_out_for_marks`.
+
+The file is judged, not the family: `Tinos-Regular.ttf` fails (marks below the line are drawn beside their letters) and
+`Tinos-Bold.ttf` passes. `OpenSans-wdth-wght.ttf` fails because its holam dot merges into the letter's roof. The other
+23 packaged fonts and the two in the niqqud v2 manifest pass. `office-pages` and `generate` don't run this test.

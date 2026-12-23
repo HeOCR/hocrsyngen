@@ -4,6 +4,16 @@ Generator-output changes for `hocrsyngen`, keyed by `GENERATOR_VERSION` (the
 `generator_version` recorded on every manifest sample). Roadmap notations refer
 to [docs/roadmap.md](docs/roadmap.md).
 
+## render-lines: fonts are tested before drawing vowel marks (same generator version)
+
+- When any input line has vowel marks, `render-lines` first draws every letter with every mark in each font file and
+  checks that the mark sits with its letter and can be seen. A font named with `--fonts` that fails stops the run.
+  With no fonts named, failing fonts are left out and listed in `summary.json` (`fonts_left_out_for_marks`).
+- Two packaged files fail: `Tinos-Regular.ttf` draws the marks below the line beside their letters, and
+  `OpenSans-wdth-wght.ttf` hides the holam dot in the letter's roof. `Tinos-Bold.ttf` passes.
+- Runs with vowel marks and no named fonts now assign fonts differently for the same seed. Runs without vowel marks are
+  unchanged. `office-pages` and `generate` don't use this check yet.
+
 ## s16b-glyph-compose-v1 (S16b)
 
 - New, separate output: `hocrsyngen compose-glyph-pages` writes
