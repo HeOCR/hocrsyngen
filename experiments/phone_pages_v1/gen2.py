@@ -36,11 +36,14 @@ def make(args):
         if os.environ.get('HELD_ROT_FROM'): k = (1 if seed % 2 else 2) if seed >= int(os.environ['HELD_ROT_FROM']) else 0
         elif level == "strong" and r.random() < float(os.environ.get('ROT_STRONG', .30)): k = r.choice([1, 2, 3])
         elif level == "mild" and r.random() < float(os.environ.get('ROT_MILD', .06)): k = r.choice([1, 3])
+        if os.environ.get("SHARP") and k == 2: k = 0
         if k: img = D.rotate_cw(img, k)
         Ho, Wo = img.shape[:2]
         tag = {0: None, 1: 8, 2: 3, 3: 6}[k] if (k and r.random() < .6) else None
-        if r.random() < .2 and level != "none": img = cv2.bilateralFilter(img, 5, 25, 3); P["heic_like"] = True
-        q = r.choice([r.randint(35, 70), r.randint(60, 92), r.randint(75, 95)]); dpi = r.choice([72, 72, 72, None, None, 300, 96]); P["jpeg_q"] = q
+        if r.random() < .2 and level != "none" and not os.environ.get("SHARP"): img = cv2.bilateralFilter(img, 5, 25, 3); P["heic_like"] = True
+        q = r.choice([r.randint(35, 70), r.randint(60, 92), r.randint(75, 95)]); dpi = r.choice([72, 72, 72, None, None, 300, 96])
+        if os.environ.get("SHARP"): q = r.randint(80, 95)
+        P["jpeg_q"] = q
         jb = D.encode_jpeg(img, q, dpi, tag)
         if os.environ.get("CHAT_P") and r.random() < float(os.environ["CHAT_P"]):      # chat-app recompression: decode, encode again at a lower quality (4:2:0)
             q2 = r.randint(25, 50); jb = D.encode_jpeg(cv2.imdecode(np.frombuffer(jb, np.uint8), cv2.IMREAD_COLOR | cv2.IMREAD_IGNORE_ORIENTATION), q2, dpi, tag); P["chat_recompress_q"] = q2
@@ -53,6 +56,8 @@ def make(args):
             quad = quad_of(w, k, Wo0, Ho0, box); qe = quad_of(w, k, Wo0, Ho0, box, pad)
             vis = any(-2 <= x <= Wo + 2 and -2 <= y <= Ho + 2 for x, y in quad); full = all(-2 <= x <= Wo + 2 and -2 <= y <= Ho + 2 for x, y in qe)
             lid = f"{pid}-L{i:03d}"; crop = None
+            if os.environ.get("SHARP"):          # a line drawn partly off the paper is clipped in the picture: no crop, and not visible
+                inpage = box[0] >= -1 and box[1] >= -1 and box[2] <= p.W + 1 and box[3] <= p.H + 1; full = full and inpage; vis = vis and inpage
             if full:
                 cw = max(int((box[2] - box[0] + 2 * pad) * sc), 8); ch = max(int((hh + 2 * pad) * sc), 8)
                 pl = poly_of(w, k, Wo0, Ho0, (box[0] - pad, box[1] - pad, box[2] + pad, box[3] + pad), 17)     # dense outline of the padded box: top edge left to right, then bottom edge right to left
@@ -84,7 +89,7 @@ def make(args):
         np.savez_compressed(out / "warp" / f"{pid}.npz", fwd_xy=fr, fwd_grid_step=32, inv_xy=inv_xy, inv_grid_step=16)
         lab = {"schema": SCHEMA, "page_id": pid, "source_page_id": pid, "layout": p.layout, "small_print_factor": getattr(p, "small", 0), "page_size_name": p.size_name, "flat_size": [p.W, p.H], "image_size": [Wo, Ho], "has_table": bool(p.tables),
                "orientation": {"cw_degrees_in_stored_pixels": 90 * k, "exif_orientation_tag": tag, "rotated_save_without_tag": bool(k and tag is None)}, "declared_dpi": dpi, "jpeg_quality": q,
-               "flat_scale_in_label_units": 1, "overlap_checked": True, "damage": {kk: (v if not isinstance(v, tuple) else list(v)) for kk, v in P.items()}, "image": f"images/{pid}.jpg", "flat": f"flat/{pid}.png", "warp": f"warp/{pid}.npz", "lines": lines, "marks": marks, "tables": tables, "rules": rules}
+               "flat_scale_in_label_units": 1, "group": P.get("group", "main"), "fonts": sorted({l["font"] for l in lines}), "overlap_checked": True, "damage": {kk: (v if not isinstance(v, tuple) else list(v)) for kk, v in P.items()}, "image": f"images/{pid}.jpg", "flat": f"flat/{pid}.png", "warp": f"warp/{pid}.npz", "lines": lines, "marks": marks, "tables": tables, "rules": rules}
         (out / "labels" / f"{pid}.json").write_text(json.dumps(lab, ensure_ascii=False))
         if os.environ.get("GOLD_BY_CAPTURE"):
             (out / "gold-by-capture").mkdir(exist_ok=True)
