@@ -42,10 +42,10 @@ This roadmap is specific to `hocrsyngen`. It complements `hocrgen` by focusing o
 5. Make production-readiness gaps explicit in this roadmap or in a named
    external `hocrgen` dependency. Do not leave required release, review, or
    quality gates only in conversation notes.
-6. Keep S5 closed through the deferral path recorded by S5e: this repo has planning
-   gates and boundaries, but no accepted prototype or downstream evaluation
-   evidence. Remaining S5 prototype/evaluation work is deferred to a future S5
-   follow-up or external `hocrgen`/HeOCR work. Real-glyph composition from
+6. Keep the S5 baseline closed through the deferral path recorded by S5e.
+   S5f is a standalone research follow-up for font-based page assembly.
+   Prototype validation and downstream evaluation remain separate from the
+   baseline package. Real-glyph composition from
    `HeOCR/hletterscript` is the external path that may eventually answer the
    handwriting-realism question S5 left open; it is tracked under Phase S9,
    not as a reopening of S5.
@@ -410,6 +410,10 @@ Planned PR breakdown:
   explicitly deferring remaining prototype/evaluation evidence work out of the
   baseline package, record the post-S5 planning state, and make S6 active.
   Status: done in PR #47.
+- `S5f` — Font-based handwriting capture prototype: assemble logical Hebrew
+  lines into ruled and plain pages, reuse office capture degradation, and retain
+  exact line labels. The [experiment](../experiments/handwriting_capture/README.md)
+  lives outside the baseline package.
 
 Deliverables:
 

@@ -2,7 +2,10 @@
 Warp is in BASE page units (flat/<id>.png coordinates); the flat page is upscaled internally when the frame needs more pixels."""
 import os, glob, math, numpy as np, cv2
 from pathlib import Path
-from damage import homography, rotate_cw, rot_point, encode_jpeg
+if __package__:
+    from .damage import homography, rotate_cw, rot_point, encode_jpeg
+else:
+    from damage import homography, rotate_cw, rot_point, encode_jpeg
 _BANK = None
 def bank():
     global _BANK, _NAMES
@@ -50,7 +53,7 @@ def bad_noise(r, paper):
     """most shots are lightly noisy (phones denoise); darker shots and a tail are noisier"""
     base = r.uniform(1.5, 5.0) if r.random() < .7 else r.uniform(5, 14)
     return base * (1.0 if paper > 130 else 1.4 if paper > 90 else 1.8)
-def shade_field(r, W, H, bends, strong):
+def shade_field(r, W, H, bends, strong, *, shadow=None):
     """multiplicative shading on the flat page (fold crease, corner lift, book gutter, hand shadow), computed small and resized"""
     w, h = max(W // 4, 8), max(H // 4, 8); yy, xx = np.mgrid[0:h, 0:w].astype(np.float32); xx *= 4; yy *= 4; sh = np.ones((h, w), np.float32); info = []
     for b in bends:
@@ -74,26 +77,52 @@ def shade_field(r, W, H, bends, strong):
     if r.random() < (.35 if strong else .12) if not BAD3 else (r.random() < (.8 if not BAD3B else .45)) if not (SOFT and not _ST["hard"]) else (_ST["dom"] == "shadow"):       # hand / object shadow
         cx, cy = r.uniform(-.1, 1.1) * W, r.uniform(-.1, 1.1) * H; rx, ry = r.uniform(.12, .35) * W, r.uniform(.1, .3) * H; a = r.uniform(.15, .38) if not BAD3 else r.uniform(.3, .7)
         sh *= 1 - a * np.exp(-(((xx - cx) / rx) ** 2 + ((yy - cy) / ry) ** 2) ** 1.5); info.append("hand")
+    if shadow == "phone":
+        # A rounded rectangular footprint with a soft penumbra.
+        cx, cy = r.uniform(.37, .63) * W, r.uniform(.50, .90) * H
+        ang = r.uniform(-.55, .55)
+        ux = (xx - cx) * math.cos(ang) + (yy - cy) * math.sin(ang)
+        uy = (yy - cy) * math.cos(ang) - (xx - cx) * math.sin(ang)
+        radius = ((ux / (.30 * W)) ** 6 + (uy / (.27 * H)) ** 6) ** (1 / 6)
+        sh *= 1 - r.uniform(.16, .31) / (1 + np.exp(np.clip((radius - 1) * 10, -50, 50)))
+        info.append("soft_phone_shadow")
+    elif shadow == "hand":
+        cx, cy = r.choice([-.03, 1.03]) * W, r.uniform(.5, .85) * H
+        reach = ((xx - cx) / (.48 * W)) ** 2 + ((yy - cy) / (.20 * H)) ** 2
+        sh *= 1 - r.uniform(.18, .36) * np.exp(-reach ** 1.4)
+        info.append("soft_hand_shadow")
     return cv2.resize(np.clip(sh, .3, 1), (W, H), interpolation=cv2.INTER_CUBIC), info
-def background(r, Wo, Ho):
-    B = bank()
+def background(r, Wo, Ho, *, surface=None):
+    B = bank() if surface is None else []
     if B and r.random() < .6:
         t = r.choice(B); background.last = _NAMES[[id(x) for x in B].index(id(t))]; z = r.uniform(.8, 1.9); t = cv2.resize(t, None, fx=z, fy=z, interpolation=cv2.INTER_CUBIC); th, tw = t.shape[:2]
         reps = (Ho // th + 2, Wo // tw + 2); big = np.tile(np.concatenate([t, t[:, ::-1]], 1), (1, 1)); big = np.concatenate([big, big[::-1]], 0); big = np.tile(big, (reps[0] // 2 + 1, reps[1] // 2 + 1, 1))
         img = big[:Ho, :Wo].astype(np.float32); kind = "bank"; img = img + 0.8 * (img - cv2.GaussianBlur(img, (0, 0), 3))
         n = np.random.RandomState(r.randrange(2 ** 31)).randn(Ho // 64 + 2, Wo // 64 + 2).astype(np.float32); img *= (1 + .10 * cv2.resize(n, (Wo, Ho), interpolation=cv2.INTER_CUBIC))[..., None]
         return np.clip(img, 0, 255), kind
-    k = r.choice(["wood", "dark", "white", "grey", "wood", "cloth"])
+    k = surface or r.choice(["wood", "dark", "white", "grey", "wood", "cloth"])
     base = {"wood": (125, 88, 58), "dark": (38, 38, 42), "white": (225, 225, 222), "grey": (150, 150, 155), "cloth": (70, 85, 110)}[k]
     rs = np.random.RandomState(r.randrange(2 ** 31)); img = np.ones((Ho, Wo, 3), np.float32) * np.array(base, np.float32)[::-1]
+    if surface == "wood":
+        # Long grain in a slightly rotated plank. Keep fine streaks independent
+        # from broad changes in the wood's colour.
+        field = rs.normal(size=(Ho + 60, 13)).astype(np.float32)
+        narrow = cv2.GaussianBlur(field, (0, 0), .65, sigmaY=2)
+        wide = cv2.GaussianBlur(field, (0, 0), 1.6, sigmaY=10)
+        grain = cv2.resize(.035 * narrow + .20 * wide, (Wo + 60, Ho + 60), interpolation=cv2.INTER_CUBIC)
+        center = ((Wo + 60) / 2, (Ho + 60) / 2)
+        rotation = cv2.getRotationMatrix2D(center, r.uniform(-22, 22), 1)
+        grain = cv2.warpAffine(grain, rotation, (Wo + 60, Ho + 60), borderMode=cv2.BORDER_REFLECT_101)
+        img *= 1 + grain[30:Ho + 30, 30:Wo + 30, None]
+        return np.clip(img, 0, 255), k
     n = rs.randn(Ho // 32 + 2, Wo // 32 + 2).astype(np.float32); img *= (1 + .08 * cv2.resize(n, (Wo, Ho), interpolation=cv2.INTER_CUBIC))[..., None]
     if k == "wood":
         ang = r.uniform(0, math.pi); yy, xx = np.mgrid[0:Ho, 0:Wo].astype(np.float32); t = (xx * math.cos(ang) + yy * math.sin(ang)) / r.uniform(14, 40)
         img *= (1 + .12 * np.sin(t + 3 * cv2.resize(n, (Wo, Ho), interpolation=cv2.INTER_CUBIC)))[..., None]
     return np.clip(img, 0, 255), k
-def pick_bends(r, level):
+def pick_bends(r, level, *, soft_curves=False):
     if level == "none": return []
-    out = []; kinds = ["bend", "bend", "book", "fold", "corner"]
+    out = []; kinds = ["bend", "bend", "book", "corner"] if soft_curves else ["bend", "bend", "book", "fold", "corner"]
     n = 1 if level == "mild" else r.choice([1, 2, 2])
     if BAD3 and level != "mild": n = r.choice([2, 3, 4])
     for k in r.sample(kinds, n):
@@ -110,11 +139,15 @@ def pick_bends(r, level):
     if BAD3 and level != "mild":                                      # crumpled paper: several high-frequency ripples
         for _ in range(r.randint(2, 5) if not (SOFT and not _ST["hard"]) else r.randint(0, 3) if _ST["dom"] != "crumple" else r.randint(2, 4)): out.append({"t": "crumple", "a": r.uniform(.002, .007) * (0.5 if SOFT and not _ST["hard"] else 1), "f": r.uniform(2.5, 7), "ph": r.uniform(0, 6.28), "b": r.uniform(.001, .005), "g": r.uniform(2, 6), "ph2": r.uniform(0, 6.28), "s": r.uniform(.04, .12) * (0.5 if SOFT and not _ST["hard"] else 1)})
     return out
-def damage2(r, flat, W, H, lh, level, small=0):
+def damage2(r, flat, W, H, lh, level, small=0, *, surface=None, page_mask=None,
+            frame_long=None, shadow=None, scene=None, soft_curves=False):
+    """Capture a gray or BGR page, optionally on a caller-composed scene."""
     P = {"level": level, "version": 2}
     if SOFT:
         _ST["hard"] = r.random() < .10; _ST["dom"] = r.choice(["blur", "dark", "crumple", "fold", "angle", "shadow"]); P["soft_hard"] = _ST["hard"]; P["soft_dominant"] = None if _ST["hard"] else _ST["dom"]
     cl = r.choices(["big", "mid", "small"], [.7, .3, 0] if small else [.5, .3, .2])[0]; L = {"big": r.uniform(3000, 4032), "mid": r.uniform(1600, 3000), "small": r.uniform(900, 1600)}[cl]; P["size_class"] = cl
+    if frame_long is not None:
+        L = frame_long
     portrait = H >= W; a = r.choices([.75, .5625, 1.0], [.7, .15, .15])[0]
     if a < 1: Wo, Ho = (int(L * a), int(L)) if portrait else (int(L), int(L * a))
     else: Wo = Ho = int(L)
@@ -136,23 +169,27 @@ def damage2(r, flat, W, H, lh, level, small=0):
         for i in ((0, 1) if far == 0 else (2, 3)):
             x, y = corners[i]; corners[i] = (cx + (x - cx) * (1 - f), y + (cy - y) * f * .55)
         P["steep"] = round(f, 2); P["steep_far_top"] = far == 0
-    Hm = homography([(0, 0), (W, 0), (W, H), (0, H)], corners); bends = pick_bends(r, level); P["bends"] = [b["t"] for b in bends]
+    Hm = homography([(0, 0), (W, 0), (W, H), (0, H)], corners); bends = pick_bends(r, level, soft_curves=soft_curves); P["bends"] = [b["t"] for b in bends]
     w = Warp2(W, H, Hm, bends); f = max(1, math.ceil(sc)); P["flat_upscale"] = f
     fl = cv2.resize(flat, None, fx=f, fy=f, interpolation=cv2.INTER_LANCZOS4).astype(np.float32) if f > 1 else flat.astype(np.float32)
     if level != "none":
-        sh, info = shade_field(r, fl.shape[1], fl.shape[0], bends, level == "strong"); fl = fl * sh; P["shade"] = info
+        sh, info = shade_field(r, fl.shape[1], fl.shape[0], bends, level == "strong", shadow=shadow); fl = fl * (sh[..., None] if fl.ndim == 3 else sh); P["shade"] = info
         if r.random() < (.12 if level == "mild" else .25):
             al = r.uniform(.03, .1); other = cv2.GaussianBlur(np.fliplr(fl), (0, 0), 1.5 * f); fl = fl * (1 - al * (1 - other / 255.0)); P["show_through"] = al
     u, v = np.meshgrid(np.arange(Wo, dtype=np.float32), np.arange(Ho, dtype=np.float32)); fx, fy = w.inv(u, v)
     mx, my = (fx * f).astype(np.float32), (fy * f).astype(np.float32); del fx, fy, u, v
     page = cv2.remap(fl, mx, my, cv2.INTER_AREA if sc < f * .7 else cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=-1)
-    inside = (mx >= 0) & (mx < fl.shape[1]) & (my >= 0) & (my < fl.shape[0]); mask = cv2.GaussianBlur(inside.astype(np.float32), (0, 0), 0.8)[..., None]; del mx, my
+    inside = (mx >= 0) & (mx < fl.shape[1]) & (my >= 0) & (my < fl.shape[0])
+    alpha = inside.astype(np.float32)
+    if page_mask is not None:
+        alpha *= cv2.remap(page_mask, mx / f, my / f, cv2.INTER_LINEAR).astype(np.float32) / 255
+    mask = cv2.GaussianBlur(alpha, (0, 0), 0.8)[..., None]; del mx, my
     tint = np.array([r.uniform(.965, 1.0), r.uniform(.975, 1.0), r.uniform(.96, 1.0)], np.float32); dim = r.random() < (.1 if level == "none" else .3)
     if dim: tint = tint * np.array([.86, .95, 1.0], np.float32); P["dim_cast"] = True      # warm cast (BGR order)
-    pg = np.clip(page, 0, 255)[..., None] * tint[None, None, :]
-    bg, bk = background(r, Wo, Ho); P["background"] = bk
+    pg = np.clip(page if page.ndim == 3 else page[..., None], 0, 255) * tint[None, None, :]
+    bg, bk = background(r, Wo, Ho, surface=surface); P["background"] = bk
     if bk == "bank": P["bank_patch"] = background.last
-    img = pg * mask + bg * (1 - mask)
+    img = pg * mask + bg * (1 - mask) if scene is None else scene(bg, pg, mask, corners)
     if level != "none":                                              # uneven light, a gradient (never a dark sheet)
         yy, xx = np.mgrid[0:Ho, 0:Wo].astype(np.float32); st = r.uniform(.05, .22) if level == "mild" else r.uniform(.12, .38); ang = r.uniform(0, 2 * math.pi)
         g = 1 - st * (((xx / Wo - .5) * math.cos(ang) + (yy / Ho - .5) * math.sin(ang)) + .5); vig = 1 - st * .35 * (((xx / Wo - .5) ** 2 + (yy / Ho - .5) ** 2) * 2)

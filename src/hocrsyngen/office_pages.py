@@ -1058,7 +1058,7 @@ def geometry(model: str, page_size: tuple[int, int], rng: random.Random) -> tupl
 
 
 def _lut(img: Image.Image, f) -> Image.Image:
-    return img.point([max(0, min(255, round(f(v)))) for v in range(256)])
+    return img.point([max(0, min(255, round(f(v)))) for v in range(256)] * len(img.getbands()))
 
 
 def _noise(img: Image.Image, std: float, rng: random.Random) -> Image.Image:
@@ -1067,12 +1067,12 @@ def _noise(img: Image.Image, std: float, rng: random.Random) -> Image.Image:
     k = std / 73.9
     n = Image.frombytes("L", img.size, rng.randbytes(img.width * img.height)).point(
         lambda v: max(0, min(255, round(128 + (v - 128) * k))))
-    return ImageChops.add(img, n, scale=1.0, offset=-128)
+    return ImageChops.add(img, n.convert(img.mode), scale=1.0, offset=-128)
 
 
 def _jpeg(img: Image.Image, q: int) -> Image.Image:
     buf = io.BytesIO(); img.save(buf, "JPEG", quality=q); buf.seek(0)
-    return Image.open(buf).convert("L")
+    return Image.open(buf).convert(img.mode)
 
 
 def _otsu_bin(img: Image.Image) -> Image.Image:
@@ -1087,14 +1087,15 @@ def _gradient(size: tuple[int, int], rng: random.Random, lo: float, hi: float) -
     return _lut(g, lambda v: 255 * (lo + (hi - lo) * v / 255))
 
 
-def photometric(img: Image.Image, model: str, rng: random.Random, paper_fill: int) -> tuple[Image.Image, dict]:
+def photometric(img: Image.Image, model: str, rng: random.Random, paper_fill: int, *,
+                scan_binarise=None, scan_bleed=None) -> tuple[Image.Image, dict]:
     p: dict = {}
     if model == "clean":
         return img, p
     if model == "office_scan":
         paper, ink = rng.randint(228, 252), rng.randint(0, 40)
         img = _lut(img, lambda v: ink + (paper - ink) * v / 255)
-        if rng.random() < 0.3:  # bleed-through of the page's own back side, faint and blurred
+        if (rng.random() < 0.3 if scan_bleed is None else scan_bleed):  # faint duplex show-through
             a = rng.uniform(0.03, 0.09)
             back = img.transpose(Image.Transpose.FLIP_LEFT_RIGHT).filter(ImageFilter.GaussianBlur(2.5))
             img = ImageChops.darker(img, _lut(back, lambda v: 255 - (255 - v) * a))
@@ -1103,12 +1104,12 @@ def photometric(img: Image.Image, model: str, rng: random.Random, paper_fill: in
         img = img.filter(ImageFilter.GaussianBlur(blur))
         std = rng.uniform(1, 6)
         img = _noise(img, std, rng)
-        b = rng.choices(("grey", "otsu", "fixed"), (0.5, 0.35, 0.15))[0]
+        b = scan_binarise or rng.choices(("grey", "otsu", "fixed"), (0.5, 0.35, 0.15))[0]
         if b == "otsu":
-            img = _otsu_bin(img)
+            img = _otsu_bin(img.convert("L"))
         elif b == "fixed":
             t = rng.randint(120, 170)
-            img = img.point(lambda v: 255 if v > t else 0)
+            img = img.convert("L").point(lambda v: 255 if v > t else 0)
         q = rng.randint(70, 92)
         img = _jpeg(img, q)
         p.update(paper=paper, ink=ink, blur=round(blur, 3), noise=round(std, 3), binarise=b, jpeg=q)
