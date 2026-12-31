@@ -27,10 +27,42 @@ validation, packaged fonts, and candidate-only governance boundaries.
 | Release status | Candidate input only; not a release-ready dataset payload |
 | Runtime boundary | No REST, GPU, LLM, diffusion, or network dependency in the baseline |
 
-HeOCR's trained models and packaged OCR pipeline are unpublished. HeOCR will
-release them after a registered real held-out comparison shows that the system
-beats the state of the art on at least one document type. See the
-[HeOCR model publication status](https://github.com/HeOCR/heocr-engine/tree/main/release).
+To read documents, see the [HeOCR Python package](https://pypi.org/project/heocr/).
+
+## Make a simulated phone photo
+
+Use Python 3.11 or later and a Pillow build with Hebrew text shaping (libraqm).
+On macOS, install FriBidi with `brew install fribidi` and run
+`export DYLD_FALLBACK_LIBRARY_PATH="$(brew --prefix fribidi)/lib"` in the same
+shell. On Debian or Ubuntu, install it with `sudo apt install libfribidi0`.
+
+From a fresh checkout on macOS or Linux, try one page with invented text.
+The pool is a UTF-8 file with one JSON object per line. Give each line its
+own `id` and use the same `unit_id` for consecutive lines of one document.
+
+```sh
+git clone https://github.com/HeOCR/hocrsyngen.git
+cd hocrsyngen
+python3 -m venv .venv
+.venv/bin/python -m pip install .
+.venv/bin/python - <<'PY'
+import json
+from pathlib import Path
+
+with Path("pool.jsonl").open("w", encoding="utf-8") as pool:
+    for i in range(120):
+        row = {"id": str(i), "unit_id": "notice",
+               "text": "המועצה מזמינה את חברי הקהילה למפגש פתוח בספרייה העירונית."}
+        print(json.dumps(row, ensure_ascii=False), file=pool)
+PY
+.venv/bin/python -m hocrsyngen.cli office-pages --texts pool.jsonl \
+  --output out/ --seed 7 --pages 1 --degradation phone_photo
+```
+
+Find the page image and its layout in `out/pages/` and the cropped lines
+and their labels in `out/lines/`. Replace the repeated sentence with your
+own text before comparing readers. See [Office pages](docs/office_pages.md)
+for layout options and the output fields.
 
 ## What This Repository Owns
 
