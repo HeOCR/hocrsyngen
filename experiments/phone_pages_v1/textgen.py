@@ -81,12 +81,17 @@ def load_real(path=None):
     return len(REAL)
 def real_chunk(r, n):
     i = r.randrange(len(REAL) - n); return " ".join(REAL[i:i + n])
+import os
 _paragraph_gen, _heading_gen, _sentence_gen = paragraph, heading, sentence
 def paragraph(r, n=None, mix=.25):
     if REAL and r.random() < P_REAL:
         t = real_chunk(r, (n or r.randint(2, 5)) * 2)
         if r.random() < mix:
             w = t.split(); w.insert(r.randrange(len(w) + 1), wrap_tok(r, mixed_token(r) or pick(r, LATW))); t = " ".join(w)
+        if os.environ.get("SHARP") and r.random() < .75:          # many more figures and Latin words inside running text
+            w = t.split()
+            for _ in range(r.randint(2, max(3, len(w) // 7))): w.insert(r.randrange(len(w) + 1), wrap_tok(r, mixed_token(r) or pick(r, LATW)))
+            t = " ".join(w)
         return t
     return _paragraph_gen(r, n, mix)
 def heading(r):
